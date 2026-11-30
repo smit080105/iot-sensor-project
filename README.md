@@ -144,6 +144,21 @@ The entire environment is configured to run out-of-the-box using Docker Compose.
 *   **Database Integration**: Starts PostgreSQL and automatically executes [`database/init.sql`](./database/init.sql) on first bootstrap to provision tables, indexes, and primary keys.
 *   **MQTT Client Service**: Connects to the explicitly configured private broker with TLS and mTLS, subscribing to certificate-scoped registration, telemetry, status, and feed topics.
 *   **React Web Client**: Configured to connect to REST routes and fallback polling, switching protocols instantly to WebSockets to stream incoming data live without page reloads.
+
+## Platform Features & Operations
+
+* **Alert rules**: Administrators can configure global or device-specific temperature, voltage, and current thresholds. Optional webhook notifications use `ALERT_WEBHOOK_URL` and require an HTTPS endpoint.
+* **Users and roles**: Set `JWT_SECRET` and `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_EMAIL`, and `INITIAL_ADMIN_PASSWORD` in the environment to seed the first administrator. Administrators manage Viewer, Operator, and Administrator accounts. Password and role changes invalidate existing HTTP and WebSocket sessions; JWTs expire after 8 hours.
+* **Reports and charts**: The dashboard exports selected-device telemetry as CSV. Authenticated daily and CSV reports are bounded to 366 days and 50,000 rows. Charts include a 5-point moving average.
+* **Metrics**: Authenticated operational metrics are available at `GET /api/metrics` (JSON) and `GET /api/metrics/prometheus` (Prometheus text).
+* **Database migrations**: Numbered SQL migrations in `database/migrations/` run once at backend startup and are tracked in PostgreSQL.
+* **Container delivery**: CI runs backend tests and builds backend/frontend images. Pushing a `v*` tag publishes images to GitHub Container Registry.
+* **Backups**: With Docker Compose running, run `.\scripts\backup-postgres.ps1` in PowerShell. It creates a custom-format dump under `backups\`; keep backups encrypted and off-host.
+* **Telemetry retention**: `TELEMETRY_RETENTION_DAYS` defaults to `0` (disabled). Positive values enable daily cleanup of old readings, status history, and resolved alerts.
+* **Device configuration**: Operators can send configuration commands to `device_remo/<dongle_id>/commands`; devices acknowledge on `device_remo/<dongle_id>/command_ack`. Firmware commands require an HTTPS `FIRMWARE_MANIFEST_URL` and device-side signature verification. This repository does not build or install device firmware.
+
+Set `ALERT_WEBHOOK_URL`, `TELEMETRY_RETENTION_DAYS`, and `FIRMWARE_MANIFEST_URL` in `docker/.env` as needed. Empty webhook/manifest values leave those integrations disabled.
+
 ## Troubleshooting
 
 **Backend can't connect to the database?**

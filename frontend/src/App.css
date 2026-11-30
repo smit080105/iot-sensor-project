@@ -308,6 +308,54 @@ body {
   border-color: #3b82f6;
 }
 
+.filter-bar .err-text {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  align-items: end;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.admin-form-grid label,
+.device-command-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.admin-form-grid .upload-action-btn {
+  margin-top: 0;
+}
+
+.device-command-form {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+}
+
+.device-config-editor {
+  width: 100%;
+  min-height: 120px;
+  height: auto;
+  resize: vertical;
+  font-family: Consolas, monospace;
+}
+
+.chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
 .date-input-wrapper {
   position: relative;
   display: flex;

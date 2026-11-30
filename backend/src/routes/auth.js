@@ -1,9 +1,10 @@
 const express = require("express");
 const pool = require("../db");
-const { comparePassword, generateToken } = require("../authUtil");
+const { comparePassword, generateToken, hashPassword } = require("../authUtil");
 const { authLimiter } = require("../middleware/rateLimit");
 const { authenticateToken } = require("../middleware/auth");
 const { logAuditEvent, getClientIp } = require("../auditLogger");
+const { disconnectUser } = require("../ws");
 
 const router = express.Router();
 
@@ -23,7 +24,7 @@ router.post("/login", authLimiter, async (req, res) => {
 
   try {
     const result = await pool.query(
-      "SELECT id, username, email, password_hash, role FROM users WHERE LOWER(email) = LOWER($1) OR LOWER(username) = LOWER($1)",
+      "SELECT id, username, email, password_hash, role, auth_version FROM users WHERE is_active = true AND (LOWER(email) = LOWER($1) OR LOWER(username) = LOWER($1))",
       [loginId]
     );
 
@@ -89,6 +90,36 @@ router.get("/me", authenticateToken, (req, res) => {
   res.json({
     user: req.user,
   });
+});
+
+router.post("/change-password", authenticateToken, async (req, res) => {
+  const { current_password: currentPassword, new_password: newPassword } = req.body;
+  if (typeof currentPassword !== "string" || typeof newPassword !== "string" || newPassword.length < 12) {
+    return res.status(400).json({ error: "Current password and a new password of at least 12 characters are required." });
+  }
+  if (currentPassword === newPassword) {
+    return res.status(400).json({ error: "Choose a new password different from the current password." });
+  }
+  try {
+    const user = await pool.query("SELECT password_hash FROM users WHERE id = $1 AND is_active = true", [req.user.id]);
+    if (!user.rowCount || !(await comparePassword(currentPassword, user.rows[0].password_hash))) {
+      return res.status(401).json({ error: "Current password is incorrect." });
+    }
+    const passwordHash = await hashPassword(newPassword);
+    await pool.query(
+      "UPDATE users SET password_hash = $1, auth_version = auth_version + 1 WHERE id = $2",
+      [passwordHash, req.user.id]
+    );
+    disconnectUser(req.user.id);
+    logAuditEvent({
+      userId: req.user.id, username: req.user.username, action: "USER_PASSWORD_CHANGED",
+      resourceType: "USER", resourceId: String(req.user.id), ipAddress: getClientIp(req),
+    });
+    res.json({ message: "Password changed. Sign in again with your new password." });
+  } catch (err) {
+    console.error("[auth] Failed to change password:", err.message);
+    res.status(500).json({ error: "Could not change password." });
+  }
 });
 
 /**

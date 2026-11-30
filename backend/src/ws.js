@@ -1,6 +1,7 @@
 const { WebSocketServer } = require("ws");
 const { URL } = require("url");
 const { verifyToken } = require("./authUtil");
+const pool = require("./db");
 
 // Single shared WebSocket server instance, attached to the same HTTP
 // server the Express app listens on (see index.js). mqtt.js imports
@@ -23,9 +24,24 @@ function initWebSocket(server) {
         token = null;
       }
 
-      // Check JWT token first
-      if (token && verifyToken(token)) {
-        return done(true);
+      const decoded = token && verifyToken(token);
+      if (decoded) {
+        pool.query(
+          "SELECT id, auth_version FROM users WHERE id = $1 AND is_active = true",
+          [decoded.id]
+        ).then((result) => {
+          const user = result.rows[0];
+          if (user && Number(decoded.auth_version || 0) === Number(user.auth_version)) {
+            info.req.authenticatedUser = user;
+            done(true);
+          } else {
+            done(false, 401, "Session expired or revoked");
+          }
+        }).catch((err) => {
+          console.error("[ws] Failed to validate current user session:", err.message);
+          done(false, 503, "Authentication service unavailable");
+        });
+        return;
       }
 
       console.warn("[ws] Rejected connection attempt: missing or invalid session token");
@@ -33,7 +49,8 @@ function initWebSocket(server) {
     },
   });
 
-  wss.on("connection", (socket) => {
+  wss.on("connection", (socket, request) => {
+    socket.userId = request.authenticatedUser?.id;
     console.log(`[ws] client connected (${wss.clients.size} total)`);
     socket.on("close", () => {
       console.log(`[ws] client disconnected (${wss.clients.size} total)`);
@@ -44,6 +61,13 @@ function initWebSocket(server) {
   });
 
   console.log("[ws] WebSocket server attached to HTTP server (session-token protected)");
+}
+
+function disconnectUser(userId) {
+  if (!wss) return;
+  for (const client of wss.clients) {
+    if (String(client.userId) === String(userId)) client.close(4001, "Session revoked");
+  }
 }
 
 // Send a JSON payload to every currently-connected dashboard client.
@@ -58,4 +82,4 @@ function broadcast(payload) {
   }
 }
 
-module.exports = { initWebSocket, broadcast };
+module.exports = { initWebSocket, broadcast, disconnectUser };

@@ -7,7 +7,9 @@ const router = express.Router();
 router.get("/", async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT dongle_id, mac_address, state, uptime_sec, updated_at FROM device_status ORDER BY dongle_id`
+      `SELECT s.dongle_id, s.mac_address, s.state, s.uptime_sec, s.updated_at, d.firmware_version
+       FROM device_status s JOIN devices d ON d.dongle_id = s.dongle_id
+       ORDER BY s.dongle_id`
     );
     res.json(result.rows);
   } catch (err) {
@@ -63,7 +65,9 @@ router.get("/:dongleId/history", async (req, res) => {
 router.get("/:dongleId", async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT dongle_id, mac_address, state, uptime_sec, updated_at FROM device_status WHERE dongle_id = $1`,
+      `SELECT s.dongle_id, s.mac_address, s.state, s.uptime_sec, s.updated_at, d.firmware_version
+       FROM device_status s JOIN devices d ON d.dongle_id = s.dongle_id
+       WHERE s.dongle_id = $1`,
       [req.params.dongleId]
     );
     if (result.rowCount === 0) {

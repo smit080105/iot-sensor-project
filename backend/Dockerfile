@@ -2,10 +2,13 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install --omit=dev
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --omit=dev
 
-COPY . .
+COPY backend/src ./src
+COPY database/migrations ./database/migrations
+
+ENV MIGRATIONS_DIR=/app/database/migrations
 
 EXPOSE 4000
 

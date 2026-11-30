@@ -29,6 +29,7 @@ const PUBLIC_TEST_BROKERS = new Set(["broker.emqx.io", "broker-cn.emqx.io"]);
 
 // Application-level pairing secret used in addition to mTLS identity and certificate-scoped topic permissions.
 const PAIRING_TOKEN = process.env.PAIRING_TOKEN;
+let mqttClient = null;
 
 // Registration is scoped to the certificate identity. The broker ACL binds
 // the topic's dongle ID to the mTLS certificate CN.
@@ -46,6 +47,8 @@ const STATUS_TOPIC_RE = /^device_remo\/([^/]+)\/status$/;
 
 const FEED_TOPIC_FILTER = "device_remo/+/feed";
 const FEED_TOPIC_RE = /^device_remo\/([^/]+)\/feed$/;
+const COMMAND_ACK_TOPIC_FILTER = "device_remo/+/command_ack";
+const COMMAND_ACK_TOPIC_RE = /^device_remo\/([^/]+)\/command_ack$/;
 
 // Every sensor field the backend knows how to store, and the unit each
 // one is recorded with. Anything NOT matched here is silently ignored.
@@ -226,11 +229,12 @@ function startMqttSubscriber() {
   }
 
   const client = mqtt.connect(MQTT_URL, mqttOptions);
+  mqttClient = client;
 
 
   client.on("connect", () => {
     console.log(`[mqtt] connected to broker ${MQTT_URL}`);
-    for (const topic of [REG_TOPIC_FILTER, TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER, FEED_TOPIC_FILTER]) {
+    for (const topic of [REG_TOPIC_FILTER, TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER, FEED_TOPIC_FILTER, COMMAND_ACK_TOPIC_FILTER]) {
       client.subscribe(topic, (err) => {
         if (err) console.error(`[mqtt] subscribe error (${topic}):`, err.message);
         else console.log(`[mqtt] subscribed to ${topic}`);
@@ -269,6 +273,11 @@ function startMqttSubscriber() {
     const feedMatch = topic.match(FEED_TOPIC_RE);
     if (feedMatch) {
       return handleFeed(feedMatch[1], payload);
+    }
+
+    const commandAckMatch = topic.match(COMMAND_ACK_TOPIC_RE);
+    if (commandAckMatch) {
+      return handleCommandAck(commandAckMatch[1], payload);
     }
   });
 
@@ -331,6 +340,31 @@ async function handleDeviceReg(client, topicDongleId, payload) {
   });
   logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: 'ok: registration acknowledgement sent', regOkPayload });
 }
+
+async function handleCommandAck(dongleId, payload) {
+  if (typeof payload.command_id !== "string" || typeof payload.success !== "boolean") {
+    console.warn(`[mqtt] Ignored malformed command acknowledgement from ${dongleId}.`);
+    return;
+  }
+  try {
+    const result = await pool.query(
+      `UPDATE device_config_commands
+       SET status = CASE WHEN $2 THEN 'ACKNOWLEDGED' ELSE 'FAILED' END,
+           delivered_at = now()
+       WHERE dongle_id = $1 AND config->>'command_id' = $3 AND status IN ('PENDING', 'SENT')
+       RETURNING id, dongle_id, status, delivered_at`,
+      [dongleId, payload.success, payload.command_id]
+    );
+    if (!result.rowCount) {
+      console.warn(`[mqtt] No pending command matched acknowledgement from ${dongleId}.`);
+      return;
+    }
+    broadcast({ type: "device-command-ack", data: result.rows[0] });
+  } catch (err) {
+    console.error(`[mqtt] Failed to save command acknowledgement from ${dongleId}:`, err.message);
+  }
+}
+
 // Step 2: telemetry arrives on device_remo/<dongle_id>/telemetry as
 // {mid, dongle_id, type, data: {...sensor fields...}}. We trust the
 // dongle_id in the TOPIC (not the payload) to decide which device this
@@ -415,6 +449,7 @@ async function handleStatus(dongleId, payload) {
 
   const state = payload.state ?? payload.status ?? "unknown";
   const uptimeSec = payload.uptime_sec ?? payload.uptimeSec ?? payload.uptime ?? null;
+  const firmwareVersion = payload.firmware_version ?? payload.firmwareVersion ?? null;
 
   try {
     const previousStatus = await pool.query(
@@ -429,6 +464,14 @@ async function handleStatus(dongleId, payload) {
        RETURNING dongle_id, mac_address, state, uptime_sec, updated_at`,
       [dongleId, mac, state, uptimeSec]
     );
+    let reportedFirmware = null;
+    if (firmwareVersion !== null) {
+      await pool.query(
+        "UPDATE devices SET firmware_version = $1 WHERE dongle_id = $2",
+        [String(firmwareVersion).slice(0, 100), dongleId]
+      );
+      reportedFirmware = String(firmwareVersion).slice(0, 100);
+    }
     const previousState = previousStatus.rows[0]?.state ?? null;
     if (previousState === null || previousState !== String(state)) {
       try {
@@ -446,7 +489,10 @@ async function handleStatus(dongleId, payload) {
     }
     console.log(`[mqtt] Status update for ${dongleId}: state=${state}, uptime_sec=${uptimeSec}`);
     resolveInactivityAlert(dongleId).catch(() => {});
-    broadcast({ type: "device-status", data: result.rows[0] });
+    broadcast({
+      type: "device-status",
+      data: { ...result.rows[0], ...(reportedFirmware ? { firmware_version: reportedFirmware } : {}) },
+    });
   } catch (err) {
     console.error("[mqtt] Failed to store device status:", err.message);
   }
@@ -493,3 +539,14 @@ function publishAck(client, dongleId, mid, ok, reason) {
 
 module.exports = startMqttSubscriber;
 module.exports.getRecentRegAttempts = getRecentRegAttempts;
+module.exports.publishDeviceCommand = (dongleId, command) => new Promise((resolve, reject) => {
+  if (!mqttClient || !mqttClient.connected) {
+    reject(new Error("MQTT is not connected."));
+    return;
+  }
+  const topic = `device_remo/${dongleId}/commands`;
+  mqttClient.publish(topic, JSON.stringify(command), { qos: 1 }, (err) => {
+    if (err) reject(err);
+    else resolve();
+  });
+});

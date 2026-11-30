@@ -33,7 +33,9 @@ services:
       - iot-net
 
   backend:
-    build: ../backend
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
     container_name: backend
     environment:
       PORT: ${BACKEND_PORT}
@@ -68,6 +70,9 @@ services:
       INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-}
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      TELEMETRY_RETENTION_DAYS: ${TELEMETRY_RETENTION_DAYS:-0}
+      FIRMWARE_MANIFEST_URL: ${FIRMWARE_MANIFEST_URL:-}
     volumes:
       - ../certs/ca.crt:/app/certs/ca.crt:ro
       - ../certs/backend/backend-service.crt:/app/certs/backend/backend-service.crt:ro

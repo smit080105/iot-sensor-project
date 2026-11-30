@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const { verifyToken } = require("../authUtil");
+const pool = require("../db");
 
 const API_KEY = process.env.API_KEY || "";
 
@@ -24,8 +25,8 @@ function isValidApiKey(candidate) {
  * 1. Modern JWT session: Authorization: Bearer <token>
  * 2. Legacy / Service Account header: x-api-key: <API_KEY>
  */
-function authenticateToken(req, res, next) {
-  const authHeader = req.header("authorization") || req.header("Authorization");
+async function authenticateToken(req, res, next) {
+  const authHeader = req.header("authorization");
   let token = null;
 
   if (authHeader && authHeader.startsWith("Bearer ")) {
@@ -36,8 +37,21 @@ function authenticateToken(req, res, next) {
   if (token) {
     const decoded = verifyToken(token);
     if (decoded) {
-      req.user = decoded;
-      return next();
+      try {
+        const result = await pool.query(
+          "SELECT id, username, email, role, auth_version FROM users WHERE id = $1 AND is_active = true",
+          [decoded.id]
+        );
+        const user = result.rows[0];
+        if (!user || Number(decoded.auth_version || 0) !== Number(user.auth_version)) {
+          return res.status(401).json({ error: "Session expired or revoked. Please log in again." });
+        }
+        req.user = user;
+        return next();
+      } catch (err) {
+        console.error("[auth] Failed to validate current user session:", err.message);
+        return res.status(503).json({ error: "Authentication service is temporarily unavailable." });
+      }
     }
     console.warn(`[auth] Rejected request to ${req.method} ${req.originalUrl} — invalid/expired JWT token`);
     return res.status(401).json({ error: "Session expired or invalid token. Please log in again." });
@@ -71,8 +85,22 @@ function requireRole(role) {
   };
 }
 
+function requireAnyRole(roles) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ error: "Unauthorized: Please log in." });
+    }
+    if (!roles.includes(req.user.role)) {
+      console.warn(`[rbac] Access denied for user ${req.user.username} (${req.user.role}) — requires one of: ${roles.join(", ")}`);
+      return res.status(403).json({ error: `Forbidden: This action requires one of these roles: ${roles.join(", ")}.` });
+    }
+    next();
+  };
+}
+
 // Shorthand for Admin-only routes (CSV upload, registry modifications)
 const requireAdmin = requireRole("admin");
+const requireOperator = requireAnyRole(["operator", "admin"]);
 
 // Backward-compatible alias
 const requireApiKey = authenticateToken;
@@ -80,7 +108,9 @@ const requireApiKey = authenticateToken;
 module.exports = {
   authenticateToken,
   requireRole,
+  requireAnyRole,
   requireAdmin,
+  requireOperator,
   requireApiKey,
   isValidApiKey,
   timingSafeEqual,

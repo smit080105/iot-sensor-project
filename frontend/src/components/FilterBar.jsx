@@ -9,6 +9,9 @@ export default function FilterBar({
   setEndDate,
   onLoadData,
   onSetInterval,
+  onExportReport,
+  exportError,
+  selectedDevice,
 }) {
   return (
     <div className="filter-bar">
@@ -70,6 +73,10 @@ export default function FilterBar({
       <button className="btn-set-interval" onClick={onSetInterval}>
         Set Interval
       </button>
+      <button className="btn-load-data" onClick={onExportReport} disabled={!selectedDevice}>
+        Export CSV
+      </button>
+      {exportError && <span className="err-text" role="alert">{exportError}</span>}
     </div>
   );
 }

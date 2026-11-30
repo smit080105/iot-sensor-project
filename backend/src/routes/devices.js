@@ -31,7 +31,7 @@ const upload = multer({
 router.get("/", async (req, res) => {
   try {
     const result = await pool.query(
-      "SELECT mac_address, serial_number, product_type, dongle_id, created_at FROM devices ORDER BY id"
+      "SELECT mac_address, serial_number, product_type, dongle_id, firmware_version, created_at FROM devices ORDER BY id"
     );
     res.json(result.rows);
   } catch (err) {
@@ -97,7 +97,7 @@ router.get("/:mac", async (req, res) => {
   const mac = req.params.mac.toUpperCase();
   try {
     const result = await pool.query(
-      "SELECT mac_address, serial_number, product_type, dongle_id, created_at FROM devices WHERE mac_address = $1",
+      "SELECT mac_address, serial_number, product_type, dongle_id, firmware_version, created_at FROM devices WHERE mac_address = $1",
       [mac]
     );
     if (result.rowCount === 0) {

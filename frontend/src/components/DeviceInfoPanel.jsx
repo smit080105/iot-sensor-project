@@ -17,6 +17,10 @@ export default function DeviceInfoPanel({ selectedDevice, selectedDeviceLastActi
           <span className="info-val">{selectedDevice.product_type}</span>
         </div>
         <div className="info-row">
+          <span className="info-label">Firmware</span>
+          <span className="info-val">{selectedDevice.firmware_version || "Not reported"}</span>
+        </div>
+        <div className="info-row">
           <span className="info-label">Last Updated</span>
           <span className="info-val">
             {selectedDeviceLastActive ? timeAgo(selectedDeviceLastActive) : "No heartbeat"}

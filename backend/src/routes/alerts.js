@@ -2,6 +2,7 @@ const express = require("express");
 const pool = require("../db");
 const { broadcast } = require("../ws");
 const { logAuditEvent, getClientIp } = require("../auditLogger");
+const { requireOperator } = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -121,7 +122,7 @@ router.get("/summary", async (req, res) => {
  * POST /api/alerts/:id/acknowledge
  * Mark an active alert as acknowledged by an operator
  */
-router.post("/:id/acknowledge", async (req, res) => {
+router.post("/:id/acknowledge", requireOperator, async (req, res) => {
   const { id } = req.params;
   try {
     const result = await pool.query(
@@ -159,7 +160,7 @@ router.post("/:id/acknowledge", async (req, res) => {
  * POST /api/alerts/:id/resolve
  * Manually resolve an alert
  */
-router.post("/:id/resolve", async (req, res) => {
+router.post("/:id/resolve", requireOperator, async (req, res) => {
   const { id } = req.params;
   try {
     const result = await pool.query(

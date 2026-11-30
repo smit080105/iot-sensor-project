@@ -1,5 +1,6 @@
 import React, { useRef } from "react";
 import { formatAuditDetails } from "../utils/formatters";
+import AdminManagementPanel from "./AdminManagementPanel";
 
 export default function AdminPanel({
   csvFile,
@@ -16,6 +17,8 @@ export default function AdminPanel({
   auditFilterAction,
   setAuditFilterAction,
   loadAuditLogs,
+  apiBase,
+  getAuthHeaders,
 }) {
   const fileInputRef = useRef(null);
 
@@ -24,6 +27,8 @@ export default function AdminPanel({
       <header className="main-header">
         <h1 className="header-title">ADMIN SETTINGS</h1>
       </header>
+
+      <AdminManagementPanel apiBase={apiBase} getAuthHeaders={getAuthHeaders} devices={devices} />
 
       <div className="admin-grid-layout">
         {/* CSV Upload Card */}

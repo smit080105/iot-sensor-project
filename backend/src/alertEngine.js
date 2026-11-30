@@ -1,26 +1,7 @@
 const pool = require("./db");
 const { broadcast } = require("./ws");
 const { recordDeviceStatusEvent } = require("./statusHistory");
-
-// Sensor threshold limits
-const THRESHOLDS = {
-  temperature: {
-    critical: 35, // °C
-    warning: 30,
-    safeMax: 28,
-  },
-  voltage: {
-    surgeMax: 250, // V
-    sagMin: 190,
-    safeMin: 200,
-    safeMax: 245,
-  },
-  current: {
-    critical: 15, // A
-    warning: 10,
-    safeMax: 8,
-  },
-};
+const { notifyAlert } = require("./notificationService");
 
 // Create alerts table if not exists
 async function initAlertsTable() {
@@ -105,6 +86,9 @@ async function triggerAlert({ dongleId, mac, alertType, severity, message, value
 
     // Broadcast to connected web dashboards instantly
     broadcast({ type: "new-alert", data: alert });
+    notifyAlert(alert).catch((err) => {
+      console.error(`[notifications] Failed to deliver alert ${alert.id}:`, err.message);
+    });
     return alert;
   } catch (err) {
     console.error(`[alerts] Failed to insert alert for ${dongleId}:`, err.message);
@@ -155,89 +139,69 @@ async function resolveAlert(dongleId, alertType) {
  * Evaluate incoming sensor readings against safety limits
  */
 async function evaluateReadingAlerts(dongleId, mac, readings) {
+  const defaultRules = [
+    { metric_type: "temperature", alert_type: "HIGH_TEMPERATURE", direction: "high", warning_threshold: 30, critical_threshold: 35, clear_threshold: 28, unit: "C", enabled: true },
+    { metric_type: "voltage", alert_type: "VOLTAGE_SURGE", direction: "high", warning_threshold: null, critical_threshold: 250, clear_threshold: 245, unit: "V", enabled: true },
+    { metric_type: "voltage", alert_type: "VOLTAGE_SAG", direction: "low", warning_threshold: 190, critical_threshold: null, clear_threshold: 200, unit: "V", enabled: true },
+    { metric_type: "current", alert_type: "OVERCURRENT", direction: "high", warning_threshold: 10, critical_threshold: 15, clear_threshold: 8, unit: "A", enabled: true },
+  ];
+  let rules = defaultRules;
+  try {
+    const result = await pool.query(
+      `SELECT dongle_id, metric_type, alert_type, direction, warning_threshold,
+              critical_threshold, clear_threshold, unit, enabled
+       FROM alert_rules
+       WHERE dongle_id IS NULL OR dongle_id = $1
+       ORDER BY dongle_id NULLS FIRST`,
+      [dongleId]
+    );
+    if (result.rows.length) {
+      const byKey = new Map(defaultRules.map((rule) => [`${rule.metric_type}:${rule.alert_type}`, rule]));
+      for (const rule of result.rows) {
+        byKey.set(`${rule.metric_type}:${rule.alert_type}`, {
+          ...rule,
+          warning_threshold: rule.warning_threshold === null ? null : Number(rule.warning_threshold),
+          critical_threshold: rule.critical_threshold === null ? null : Number(rule.critical_threshold),
+          clear_threshold: Number(rule.clear_threshold),
+        });
+      }
+      rules = [...byKey.values()];
+    }
+  } catch (err) {
+    console.error("[alerts] Could not load configured alert rules; applying built-in safety thresholds:", err.message);
+  }
+
   for (const r of readings) {
+    if (r.value === null || r.value === undefined || r.value === "") continue;
     const val = Number(r.value);
-    if (Number.isNaN(val)) continue;
+    if (!Number.isFinite(val)) continue;
 
-    // 1. Temperature Anomaly Detection
-    if (r.type === "temperature") {
-      if (val >= THRESHOLDS.temperature.critical) {
-        await triggerAlert({
-          dongleId,
-          mac,
-          alertType: "HIGH_TEMPERATURE",
-          severity: "CRITICAL",
-          message: `Critical Overheating: Machine temperature reached ${val} ${r.unit} (exceeds safety limit of ${THRESHOLDS.temperature.critical} ${r.unit})`,
-          value: val,
-          unit: r.unit,
-        });
-      } else if (val >= THRESHOLDS.temperature.warning) {
-        await triggerAlert({
-          dongleId,
-          mac,
-          alertType: "HIGH_TEMPERATURE",
-          severity: "WARNING",
-          message: `Elevated Temperature Warning: Sensor reached ${val} ${r.unit} (exceeds warning threshold of ${THRESHOLDS.temperature.warning} ${r.unit})`,
-          value: val,
-          unit: r.unit,
-        });
-      } else if (val <= THRESHOLDS.temperature.safeMax) {
-        await resolveAlert(dongleId, "HIGH_TEMPERATURE");
+    for (const rule of rules.filter((item) => item.metric_type === r.type)) {
+      if (!rule.enabled) {
+        await resolveAlert(dongleId, rule.alert_type);
+        continue;
       }
-    }
+      const isHigh = rule.direction === "high";
+      const crossedCritical = rule.critical_threshold !== null &&
+        (isHigh ? val >= rule.critical_threshold : val <= rule.critical_threshold);
+      const crossedWarning = rule.warning_threshold !== null &&
+        (isHigh ? val >= rule.warning_threshold : val <= rule.warning_threshold);
+      const isClear = isHigh ? val <= rule.clear_threshold : val >= rule.clear_threshold;
 
-    // 2. Voltage Anomaly Detection (Surge / Sag)
-    if (r.type === "voltage") {
-      if (val > THRESHOLDS.voltage.surgeMax) {
+      if (crossedCritical || crossedWarning) {
+        const severity = crossedCritical ? "CRITICAL" : "WARNING";
+        const threshold = crossedCritical ? rule.critical_threshold : rule.warning_threshold;
         await triggerAlert({
           dongleId,
           mac,
-          alertType: "VOLTAGE_SURGE",
-          severity: "CRITICAL",
-          message: `Voltage Surge Alarm: Bus voltage reached ${val} ${r.unit} (exceeds maximum of ${THRESHOLDS.voltage.surgeMax} ${r.unit})`,
+          alertType: rule.alert_type,
+          severity,
+          message: `${rule.alert_type.replace(/_/g, " ")}: ${r.type} reading ${val} ${r.unit || rule.unit || ""} crossed ${threshold}.`,
           value: val,
-          unit: r.unit,
+          unit: r.unit || rule.unit,
         });
-      } else if (val < THRESHOLDS.voltage.sagMin) {
-        await triggerAlert({
-          dongleId,
-          mac,
-          alertType: "VOLTAGE_SAG",
-          severity: "WARNING",
-          message: `Voltage Sag Detected: Line voltage dropped to ${val} ${r.unit} (below minimum threshold of ${THRESHOLDS.voltage.sagMin} ${r.unit})`,
-          value: val,
-          unit: r.unit,
-        });
-      } else if (val >= THRESHOLDS.voltage.safeMin && val <= THRESHOLDS.voltage.safeMax) {
-        await resolveAlert(dongleId, "VOLTAGE_SURGE");
-        await resolveAlert(dongleId, "VOLTAGE_SAG");
-      }
-    }
-
-    // 3. Current Draw Anomaly Detection (Overcurrent)
-    if (r.type === "current") {
-      if (val > THRESHOLDS.current.critical) {
-        await triggerAlert({
-          dongleId,
-          mac,
-          alertType: "OVERCURRENT",
-          severity: "CRITICAL",
-          message: `Severe Overcurrent: Motor line drew ${val} ${r.unit} (exceeds critical ceiling of ${THRESHOLDS.current.critical} ${r.unit})`,
-          value: val,
-          unit: r.unit,
-        });
-      } else if (val > THRESHOLDS.current.warning) {
-        await triggerAlert({
-          dongleId,
-          mac,
-          alertType: "OVERCURRENT",
-          severity: "WARNING",
-          message: `High Current Warning: Current draw reached ${val} ${r.unit} (exceeds warning threshold of ${THRESHOLDS.current.warning} ${r.unit})`,
-          value: val,
-          unit: r.unit,
-        });
-      } else if (val <= THRESHOLDS.current.safeMax) {
-        await resolveAlert(dongleId, "OVERCURRENT");
+      } else if (isClear) {
+        await resolveAlert(dongleId, rule.alert_type);
       }
     }
   }

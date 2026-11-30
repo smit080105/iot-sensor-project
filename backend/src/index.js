@@ -9,6 +9,8 @@ const { initUsersTable } = require("./authUtil");
 const { initAlertsTable, startWatchdogMonitor } = require("./alertEngine");
 const { initAuditTable } = require("./auditLogger");
 const { initDeviceStatusEventsTable } = require("./statusHistory");
+const { runMigrations } = require("./migrations");
+const { startRetentionJob } = require("./retention");
 
 const PORT = process.env.PORT || 4000;
 
@@ -32,6 +34,8 @@ async function main() {
   await initAlertsTable();
   await initAuditTable();
   await initDeviceStatusEventsTable();
+  await runMigrations();
+  startRetentionJob();
   startWatchdogMonitor();
 
   // Wrap the Express app in a plain HTTP server so the WebSocket server

@@ -1,0 +1,10 @@
+**
+!backend/
+!backend/package.json
+!backend/package-lock.json
+!backend/Dockerfile
+!backend/src/
+!backend/src/**
+!database/
+!database/migrations/
+!database/migrations/**

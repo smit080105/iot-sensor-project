@@ -11,6 +11,7 @@ import DeviceActivityTimeline from "./components/DeviceActivityTimeline";
 import LiveFeedPanel from "./components/LiveFeedPanel";
 import AdminPanel from "./components/AdminPanel";
 import AlertsDrawer from "./components/AlertsDrawer";
+import DeviceControlPanel from "./components/DeviceControlPanel";
 import { useIoTWebSocket } from "./hooks/useIoTWebSocket";
 import { useInterval } from "./hooks/useInterval";
 
@@ -59,6 +60,7 @@ export default function App() {
   const [chartHumidity, setChartHumidity] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState(null);
+  const [exportError, setExportError] = useState(null);
   const historyRequestId = useRef(0);
   const [activityAlerts, setActivityAlerts] = useState([]);
   const [activityStatusEvents, setActivityStatusEvents] = useState([]);
@@ -295,6 +297,34 @@ export default function App() {
     }
   }, [authToken, selectedDevice, startDate, endDate, quickRange, getAuthHeaders]);
 
+  const exportTelemetryReport = useCallback(async () => {
+    if (!selectedDevice?.mac_address) return;
+    setExportError(null);
+    try {
+      const query = new URLSearchParams({
+        start: startDate,
+        end: endDate,
+        mac_address: selectedDevice.mac_address,
+      });
+      const response = await fetch(`${API_BASE}/api/reports/export.csv?${query}`, {
+        headers: getAuthHeaders(),
+      });
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || `Report export failed (${response.status}).`);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `telemetry-${selectedDevice.dongle_id}-${startDate}-${endDate}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setExportError(error.message || "Could not export telemetry.");
+    }
+  }, [selectedDevice, startDate, endDate, getAuthHeaders]);
+
   useEffect(() => {
     if (selectedDevice) loadDeviceActivity();
   }, [selectedDevice, loadDeviceActivity]);
@@ -371,6 +401,19 @@ export default function App() {
   const selectedDeviceStatus = selectedDevice ? deviceStatuses[selectedDevice.dongle_id] : null;
   const selectedDeviceFeed = selectedDevice ? deviceFeeds[selectedDevice.dongle_id] : null;
 
+  useEffect(() => {
+    const firmwareVersion = selectedDeviceStatus?.firmware_version;
+    if (!selectedDevice || !firmwareVersion || selectedDevice.firmware_version === firmwareVersion) return;
+    setSelectedDevice((current) => current?.dongle_id === selectedDevice.dongle_id
+      ? { ...current, firmware_version: firmwareVersion }
+      : current);
+    setDevices((current) => current.map((device) =>
+      device.dongle_id === selectedDevice.dongle_id
+        ? { ...device, firmware_version: firmwareVersion }
+        : device
+    ));
+  }, [selectedDevice, selectedDeviceStatus?.firmware_version]);
+
   const selectedDeviceLastActive = deviceReadings.length
     ? new Date(Math.max(...deviceReadings.map((r) => new Date(r.received_at).getTime()))).toISOString()
     : null;
@@ -422,6 +465,9 @@ export default function App() {
                 loadDeviceActivity();
                 pollSensors();
               }}
+              selectedDevice={selectedDevice}
+              onExportReport={exportTelemetryReport}
+              exportError={exportError}
               onSetInterval={() => {}}
             />
 
@@ -433,6 +479,15 @@ export default function App() {
                     selectedDevice={selectedDevice}
                     selectedDeviceLastActive={selectedDeviceLastActive}
                   />
+
+                  {currentUser?.role !== "viewer" && (
+                    <DeviceControlPanel
+                      device={selectedDevice}
+                      currentUser={currentUser}
+                      apiBase={API_BASE}
+                      getAuthHeaders={getAuthHeaders}
+                    />
+                  )}
 
                   <EnergyMetricsPanel deviceReadings={deviceReadings} />
 
@@ -501,6 +556,8 @@ export default function App() {
             auditFilterAction={auditFilterAction}
             setAuditFilterAction={setAuditFilterAction}
             loadAuditLogs={loadAuditLogs}
+            apiBase={API_BASE}
+            getAuthHeaders={getAuthHeaders}
           />
         )}
       </main>

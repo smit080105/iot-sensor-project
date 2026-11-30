@@ -11,6 +11,11 @@ const statusRouter = require("./routes/status");
 const feedRouter = require("./routes/feed");
 const alertsRouter = require("./routes/alerts");
 const auditRouter = require("./routes/audit");
+const alertRulesRouter = require("./routes/alertRules");
+const deviceManagementRouter = require("./routes/deviceManagement");
+const usersRouter = require("./routes/users");
+const reportsRouter = require("./routes/reports");
+const metricsRouter = require("./routes/metrics");
 
 const app = express();
 
@@ -56,5 +61,10 @@ app.use("/api/status", statusRouter);
 app.use("/api/feed", feedRouter);
 app.use("/api/alerts", alertsRouter);
 app.use("/api/audit", auditRouter);
+app.use("/api/alert-rules", alertRulesRouter);
+app.use("/api/devices", deviceManagementRouter);
+app.use("/api/users", usersRouter);
+app.use("/api/reports", reportsRouter);
+app.use("/api/metrics", metricsRouter);
 
 module.exports = app;

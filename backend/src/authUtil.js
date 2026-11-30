@@ -30,8 +30,9 @@ function generateToken(user) {
     username: user.username,
     email: user.email,
     role: user.role,
+    auth_version: Number.isInteger(user.auth_version) ? user.auth_version : 0,
   };
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: "24h" });
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: "8h" });
 }
 
 /**
