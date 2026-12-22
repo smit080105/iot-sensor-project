@@ -4,13 +4,18 @@ const pool = require("../db");
 const { publishDeviceCommand } = require("../mqtt");
 const { requireAdmin, requireOperator } = require("../middleware/auth");
 const { logAuditEvent, getClientIp } = require("../auditLogger");
+const logger = require("../logger");
 
 const router = express.Router();
 const MAX_CONFIG_BYTES = 16 * 1024;
 
 function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+  );
 }
 
 async function queueCommand(req, res, dongleId, command) {
@@ -34,14 +39,18 @@ async function queueCommand(req, res, dongleId, command) {
       [queued.rows[0].id]
     );
     logAuditEvent({
-      userId: req.user?.id, username: req.user?.username, action: "DEVICE_COMMAND_SENT",
-      resourceType: "DEVICE", resourceId: dongleId, ipAddress: getClientIp(req),
+      userId: req.user?.id,
+      username: req.user?.username,
+      action: "DEVICE_COMMAND_SENT",
+      resourceType: "DEVICE",
+      resourceId: dongleId,
+      ipAddress: getClientIp(req),
       details: { command_id: commandId, command_type: command.type },
     });
     return res.status(202).json({ command: sent.rows[0], command_id: commandId });
   } catch (error) {
     await pool.query("UPDATE device_config_commands SET status = 'FAILED' WHERE id = $1", [queued.rows[0].id]);
-    console.error(`[devices] Could not publish command to ${dongleId}:`, error.message);
+    logger.error(`[devices] Could not publish command to ${dongleId}:`, error.message);
     return res.status(503).json({ error: "Could not deliver the device command; it has been marked failed." });
   }
 }
@@ -50,7 +59,7 @@ async function handleQueueCommand(req, res, dongleId, command) {
   try {
     return await queueCommand(req, res, dongleId, command);
   } catch (error) {
-    console.error(`[devices] Failed to queue command for ${dongleId}:`, error.message);
+    logger.error(`[devices] Failed to queue command for ${dongleId}:`, error.message);
     return res.status(500).json({ error: "Could not queue the device command." });
   }
 }
@@ -65,15 +74,18 @@ router.get("/:dongleId/commands", requireOperator, async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[devices] Failed to load command history:", err.message);
+    logger.error("[devices] Failed to load command history:", err.message);
     res.status(500).json({ error: "Could not load device command history." });
   }
 });
 
 router.post("/:dongleId/config", requireOperator, async (req, res) => {
   const config = req.body?.config;
-  if (!isPlainObject(config) || !Object.keys(config).length ||
-      Buffer.byteLength(JSON.stringify(config)) > MAX_CONFIG_BYTES) {
+  if (
+    !isPlainObject(config) ||
+    !Object.keys(config).length ||
+    Buffer.byteLength(JSON.stringify(config)) > MAX_CONFIG_BYTES
+  ) {
     return res.status(400).json({ error: "Config must be a non-empty JSON object no larger than 16 KB." });
   }
   return handleQueueCommand(req, res, req.params.dongleId, { type: "config_update", config });

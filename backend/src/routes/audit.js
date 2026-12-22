@@ -1,6 +1,7 @@
 const express = require("express");
 const pool = require("../db");
 const { requireAdmin } = require("../middleware/auth");
+const logger = require("../logger");
 
 const router = express.Router();
 
@@ -35,7 +36,7 @@ router.get("/", requireAdmin, async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[audit] Failed to fetch audit records:", err.message);
+    logger.error("[audit] Failed to fetch audit records:", err.message);
     res.status(500).json({ error: "Could not fetch audit records" });
   }
 });
@@ -60,7 +61,7 @@ router.get("/summary", requireAdmin, async (req, res) => {
       csv_syncs_24h: Number(row.csv_syncs_24h || 0),
     });
   } catch (err) {
-    console.error("[audit] Failed to fetch audit summary:", err.message);
+    logger.error("[audit] Failed to fetch audit summary:", err.message);
     res.status(500).json({ error: "Could not fetch audit summary" });
   }
 });

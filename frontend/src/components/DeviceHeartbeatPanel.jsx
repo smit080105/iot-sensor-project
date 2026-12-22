@@ -22,28 +22,24 @@ export default function DeviceHeartbeatPanel({ selectedDeviceStatus }) {
   return (
     <div className="dashboard-card">
       <h2 className="card-title">Device Heartbeat</h2>
-      <div className={`device-connection-state ${connectionClass}`} role="status">{connectionLabel}</div>
+      <div className={`device-connection-state ${connectionClass}`} role="status">
+        {connectionLabel}
+      </div>
       <div className="card-content-list">
         <div className="info-row">
           <span className="info-label">State</span>
-          <span className="info-val">
-            {selectedDeviceStatus?.state || "No status received yet"}
-          </span>
+          <span className="info-val">{selectedDeviceStatus?.state || "No status received yet"}</span>
         </div>
         <div className="info-row">
           <span className="info-label">Uptime</span>
           <span className="info-val">
-            {selectedDeviceStatus?.uptime_sec != null
-              ? `${selectedDeviceStatus.uptime_sec}s`
-              : "--"}
+            {selectedDeviceStatus?.uptime_sec != null ? `${selectedDeviceStatus.uptime_sec}s` : "--"}
           </span>
         </div>
         <div className="info-row">
           <span className="info-label">Last Heartbeat</span>
           <span className="info-val">
-            {selectedDeviceStatus
-              ? timeAgo(selectedDeviceStatus.updated_at)
-              : "No heartbeat"}
+            {selectedDeviceStatus ? timeAgo(selectedDeviceStatus.updated_at) : "No heartbeat"}
           </span>
         </div>
       </div>

@@ -9,11 +9,7 @@ jest.mock("../../src/ws", () => ({
   broadcast: (...args) => mockBroadcast(...args),
 }));
 
-const {
-  evaluateReadingAlerts,
-  triggerAlert,
-  resolveAlert,
-} = require("../../src/alertEngine");
+const { evaluateReadingAlerts } = require("../../src/alertEngine");
 
 describe("Alert Engine & Anomaly Detection Unit Tests", () => {
   beforeEach(() => {
@@ -95,9 +91,7 @@ describe("Alert Engine & Anomaly Detection Unit Tests", () => {
         expect.stringContaining("UPDATE alerts"),
         expect.arrayContaining(["DNG001", "HIGH_TEMPERATURE"])
       );
-      expect(mockBroadcast).toHaveBeenCalledWith(
-        expect.objectContaining({ type: "alert-resolved" })
-      );
+      expect(mockBroadcast).toHaveBeenCalledWith(expect.objectContaining({ type: "alert-resolved" }));
     });
   });
 
@@ -174,37 +168,42 @@ describe("Alert Engine & Anomaly Detection Unit Tests", () => {
       mockDbQuery.mockImplementation(async (sql, params) => {
         if (typeof sql === "string" && sql.includes("FROM alert_rules")) {
           return {
-            rows: [{
-              dongle_id: null,
-              metric_type: "temperature",
-              alert_type: "HIGH_TEMPERATURE",
-              direction: "high",
-              warning_threshold: "32",
-              critical_threshold: "40",
-              clear_threshold: "25",
-              unit: "C",
-              enabled: true,
-            }],
+            rows: [
+              {
+                dongle_id: null,
+                metric_type: "temperature",
+                alert_type: "HIGH_TEMPERATURE",
+                direction: "high",
+                warning_threshold: "32",
+                critical_threshold: "40",
+                clear_threshold: "25",
+                unit: "C",
+                enabled: true,
+              },
+            ],
           };
         }
         if (typeof sql === "string" && sql.includes("FROM alerts")) return { rows: [] };
         if (typeof sql === "string" && sql.includes("INSERT INTO alerts")) {
-          return { rows: [{ id: 8, dongle_id: params[0], alert_type: params[2], severity: params[3], created_at: new Date().toISOString() }] };
+          return {
+            rows: [
+              {
+                id: 8,
+                dongle_id: params[0],
+                alert_type: params[2],
+                severity: params[3],
+                created_at: new Date().toISOString(),
+              },
+            ],
+          };
         }
         return { rows: [] };
       });
 
-      await evaluateReadingAlerts("DNG001", "8C:BF:EA:1B:96:18", [
-        { type: "temperature", value: 31, unit: "C" },
-      ]);
-      expect(mockDbQuery).not.toHaveBeenCalledWith(
-        expect.stringContaining("INSERT INTO alerts"),
-        expect.anything()
-      );
+      await evaluateReadingAlerts("DNG001", "8C:BF:EA:1B:96:18", [{ type: "temperature", value: 31, unit: "C" }]);
+      expect(mockDbQuery).not.toHaveBeenCalledWith(expect.stringContaining("INSERT INTO alerts"), expect.anything());
 
-      await evaluateReadingAlerts("DNG001", "8C:BF:EA:1B:96:18", [
-        { type: "temperature", value: 33, unit: "C" },
-      ]);
+      await evaluateReadingAlerts("DNG001", "8C:BF:EA:1B:96:18", [{ type: "temperature", value: 33, unit: "C" }]);
       expect(mockDbQuery).toHaveBeenCalledWith(
         expect.stringContaining("INSERT INTO alerts"),
         expect.arrayContaining(["DNG001", "8C:BF:EA:1B:96:18", "HIGH_TEMPERATURE", "WARNING"])
@@ -238,10 +237,7 @@ describe("Alert Engine & Anomaly Detection Unit Tests", () => {
         expect.arrayContaining(["DNG001", "HIGH_TEMPERATURE"])
       );
       // But should NOT insert a new alert row
-      expect(mockDbQuery).not.toHaveBeenCalledWith(
-        expect.stringContaining("INSERT INTO alerts"),
-        expect.anything()
-      );
+      expect(mockDbQuery).not.toHaveBeenCalledWith(expect.stringContaining("INSERT INTO alerts"), expect.anything());
     });
 
     it("should gracefully ignore non-numeric reading values", async () => {
@@ -251,10 +247,7 @@ describe("Alert Engine & Anomaly Detection Unit Tests", () => {
       ];
       await evaluateReadingAlerts("DNG001", "8C:BF:EA:1B:96:18", readings);
 
-      expect(mockDbQuery).not.toHaveBeenCalledWith(
-        expect.stringContaining("INSERT INTO alerts"),
-        expect.anything()
-      );
+      expect(mockDbQuery).not.toHaveBeenCalledWith(expect.stringContaining("INSERT INTO alerts"), expect.anything());
     });
   });
 });

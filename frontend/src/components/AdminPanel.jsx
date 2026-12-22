@@ -17,8 +17,6 @@ export default function AdminPanel({
   auditFilterAction,
   setAuditFilterAction,
   loadAuditLogs,
-  apiBase,
-  getAuthHeaders,
 }) {
   const fileInputRef = useRef(null);
 
@@ -28,14 +26,22 @@ export default function AdminPanel({
         <h1 className="header-title">ADMIN SETTINGS</h1>
       </header>
 
-      <AdminManagementPanel apiBase={apiBase} getAuthHeaders={getAuthHeaders} devices={devices} />
+      <AdminManagementPanel devices={devices} />
 
       <div className="admin-grid-layout">
         {/* CSV Upload Card */}
         <div className="dashboard-card">
           <h2 className="card-title">Upload Devices CSV</h2>
           <div className="upload-zone" onClick={() => fileInputRef.current?.click()}>
-            <svg className="upload-icon" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+            <svg
+              className="upload-icon"
+              width="36"
+              height="36"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            >
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
             </svg>
             <p className="upload-text">Click to choose a CSV device configuration profile or drag it here</p>
@@ -48,19 +54,18 @@ export default function AdminPanel({
             />
             {csvFile && (
               <div className="selected-file-banner" onClick={(e) => e.stopPropagation()}>
-                <span>{csvFile.name} ({(csvFile.size / 1024).toFixed(1)} KB)</span>
-                <button className="file-remove-btn" onClick={() => setCsvFile(null)}>×</button>
+                <span>
+                  {csvFile.name} ({(csvFile.size / 1024).toFixed(1)} KB)
+                </span>
+                <button className="file-remove-btn" onClick={() => setCsvFile(null)}>
+                  ×
+                </button>
               </div>
             )}
           </div>
 
           {csvFile && (
-            <button
-              type="button"
-              onClick={uploadCsv}
-              className="upload-action-btn"
-              disabled={uploading}
-            >
+            <button type="button" onClick={uploadCsv} className="upload-action-btn" disabled={uploading}>
               {uploading ? "Applying..." : "Sync Devices List"}
             </button>
           )}
@@ -68,7 +73,8 @@ export default function AdminPanel({
           {uploadErr && <p className="err-text">{uploadErr}</p>}
           {uploadResult && (
             <p className="ok-text">
-              Synced: {uploadResult.added.length} added, {uploadResult.removed.length} removed, {uploadResult.total_registered} total registered.
+              Synced: {uploadResult.added.length} added, {uploadResult.removed.length} removed,{" "}
+              {uploadResult.total_registered} total registered.
             </p>
           )}
         </div>
@@ -95,7 +101,9 @@ export default function AdminPanel({
                 ))}
                 {devices.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="empty-text">No registered devices. Upload a CSV above.</td>
+                    <td colSpan={3} className="empty-text">
+                      No registered devices. Upload a CSV above.
+                    </td>
                   </tr>
                 )}
               </tbody>
@@ -125,7 +133,9 @@ export default function AdminPanel({
                 ))}
                 {regLog.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="empty-text">No handshakes registered yet.</td>
+                    <td colSpan={3} className="empty-text">
+                      No handshakes registered yet.
+                    </td>
                   </tr>
                 )}
               </tbody>
@@ -138,14 +148,22 @@ export default function AdminPanel({
           <div className="audit-card-header">
             <div className="audit-header-info">
               <div className="audit-title-row">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="audit-header-icon">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="audit-header-icon"
+                >
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 </svg>
-                <h2 className="card-title" style={{ margin: 0 }}>System Activity Log</h2>
+                <h2 className="card-title" style={{ margin: 0 }}>
+                  System Activity Log
+                </h2>
               </div>
-              <p className="audit-subtitle">
-                Activity log tracking logins, device updates, and alert events.
-              </p>
+              <p className="audit-subtitle">Activity log tracking logins, device updates, and alert events.</p>
             </div>
 
             <div className="audit-controls">
@@ -225,9 +243,7 @@ export default function AdminPanel({
                       })}
                     </td>
                     <td>
-                      <span className={`audit-badge ${log.action.toLowerCase().replace(/_/g, "-")}`}>
-                        {log.action}
-                      </span>
+                      <span className={`audit-badge ${log.action.toLowerCase().replace(/_/g, "-")}`}>{log.action}</span>
                     </td>
                     <td>
                       <span className="audit-actor">{log.username || "System"}</span>
@@ -237,12 +253,12 @@ export default function AdminPanel({
                     </td>
                     <td>
                       <span className="audit-resource">
-                        {log.resource_type ? `${log.resource_type}${log.resource_id ? `:${log.resource_id}` : ""}` : "--"}
+                        {log.resource_type
+                          ? `${log.resource_type}${log.resource_id ? `:${log.resource_id}` : ""}`
+                          : "--"}
                       </span>
                     </td>
-                    <td className="audit-details-cell">
-                      {formatAuditDetails(log.details)}
-                    </td>
+                    <td className="audit-details-cell">{formatAuditDetails(log.details)}</td>
                   </tr>
                 ))}
                 {auditLogs.length === 0 && (

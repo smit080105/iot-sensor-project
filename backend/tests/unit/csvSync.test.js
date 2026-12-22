@@ -10,7 +10,6 @@ jest.mock("../../src/db", () => ({
 }));
 
 const { syncDevicesFromCsvText } = require("../../src/csvSync");
-const pool = require("../../src/db");
 
 describe("CSV Device Registry Synchronization Unit Tests", () => {
   beforeEach(() => {
@@ -19,7 +18,7 @@ describe("CSV Device Registry Synchronization Unit Tests", () => {
     mockClient.release.mockReset();
 
     // Default mock query responses
-    mockClient.query.mockImplementation(async (sql, params) => {
+    mockClient.query.mockImplementation(async (sql) => {
       if (typeof sql === "string" && sql.startsWith("INSERT INTO devices")) {
         return { rows: [{ inserted: true }] };
       }
@@ -47,10 +46,12 @@ aa:bb:cc:dd:ee:ff,SN-1002,TempSensor,DNG-002`;
     expect(mockClient.release).toHaveBeenCalledTimes(1);
 
     // Verify insert parameters
-    expect(mockClient.query).toHaveBeenCalledWith(
-      expect.stringContaining("INSERT INTO devices"),
-      ["8C:BF:EA:1B:96:18", "SN-1001", "PowerMonitor", "DNG-001"]
-    );
+    expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO devices"), [
+      "8C:BF:EA:1B:96:18",
+      "SN-1001",
+      "PowerMonitor",
+      "DNG-001",
+    ]);
   });
 
   it("should reject rows missing either mac_address or dongle_id", async () => {
@@ -78,10 +79,12 @@ aa:bb:cc:dd:ee:ff,SN-1002,TempSensor,DNG-002`;
     expect(summary.added).toEqual(["8C:BF:EA:1B:96:18"]);
 
     // Verify last occurrence won
-    expect(mockClient.query).toHaveBeenCalledWith(
-      expect.stringContaining("INSERT INTO devices"),
-      ["8C:BF:EA:1B:96:18", "NEW-SERIAL", "NewType", "DNG-NEW"]
-    );
+    expect(mockClient.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO devices"), [
+      "8C:BF:EA:1B:96:18",
+      "NEW-SERIAL",
+      "NewType",
+      "DNG-NEW",
+    ]);
   });
 
   it("should rollback transaction and release client when DB query fails", async () => {
@@ -95,9 +98,7 @@ aa:bb:cc:dd:ee:ff,SN-1002,TempSensor,DNG-002`;
     const csvContent = `mac_address,serial_number,product_type,dongle_id
 8c:bf:ea:1b:96:18,SN-1001,PowerMonitor,DNG-001`;
 
-    await expect(syncDevicesFromCsvText(csvContent)).rejects.toThrow(
-      "Simulated Database Constraint Violation"
-    );
+    await expect(syncDevicesFromCsvText(csvContent)).rejects.toThrow("Simulated Database Constraint Violation");
 
     expect(mockClient.query).toHaveBeenCalledWith("BEGIN");
     expect(mockClient.query).toHaveBeenCalledWith("ROLLBACK");

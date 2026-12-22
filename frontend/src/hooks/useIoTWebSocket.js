@@ -1,6 +1,16 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { wsUrl } from "../api";
 
 const HISTORY_CAP = 200;
+const RECONNECT_BASE_MS = 1000;
+const RECONNECT_MAX_MS = 30000;
+const SESSION_REVOKED_CODE = 4001;
+
+/** Exponential backoff with jitter: 1s, 2s, 4s … capped at 30s. */
+export function reconnectDelay(attempt) {
+  const exp = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt);
+  return Math.round(exp / 2 + Math.random() * (exp / 2));
+}
 
 function mergeLatest(prev, rows) {
   const copy = [...prev];
@@ -16,7 +26,7 @@ function mergeLatest(prev, rows) {
 /**
  * Custom hook managing WebSocket connection lifecycle and real-time telemetry dispatching
  */
-export function useIoTWebSocket({ apiBase, authToken }) {
+export function useIoTWebSocket({ enabled }) {
   const [wsStatus, setWsStatus] = useState("connecting");
   const [connErr, setConnErr] = useState(null);
 
@@ -47,16 +57,19 @@ export function useIoTWebSocket({ apiBase, authToken }) {
   const wsRef = useRef(null);
 
   useEffect(() => {
-    if (!authToken) return;
+    if (!enabled) return;
     let reconnectTimer;
     let cancelled = false;
+    let attempt = 0;
 
     function connect() {
-      const wsUrl = `${apiBase.replace(/^http/, "ws")}/?token=${encodeURIComponent(authToken)}`;
-      const ws = new WebSocket(wsUrl);
+      // The browser attaches the httpOnly session cookie to the handshake,
+      // so no token ever appears in the URL (where it would be logged).
+      const ws = new WebSocket(wsUrl());
       wsRef.current = ws;
 
       ws.onopen = () => {
+        attempt = 0;
         setWsStatus("connected");
         setConnErr(null);
       };
@@ -97,39 +110,31 @@ export function useIoTWebSocket({ apiBase, authToken }) {
           if (msg.type === "alert-resolved") {
             setAlerts((prev) =>
               prev.map((a) =>
-                a.id === msg.data.id
-                  ? { ...a, status: "RESOLVED", resolved_at: msg.data.resolved_at }
-                  : a
+                a.id === msg.data.id ? { ...a, status: "RESOLVED", resolved_at: msg.data.resolved_at } : a
               )
             );
             setAlertSummary((prev) => ({
               ...prev,
               active_total: Math.max(0, prev.active_total - 1),
-              critical:
-                msg.data.severity === "CRITICAL"
-                  ? Math.max(0, prev.critical - 1)
-                  : prev.critical,
-              warning:
-                msg.data.severity === "WARNING"
-                  ? Math.max(0, prev.warning - 1)
-                  : prev.warning,
+              critical: msg.data.severity === "CRITICAL" ? Math.max(0, prev.critical - 1) : prev.critical,
+              warning: msg.data.severity === "WARNING" ? Math.max(0, prev.warning - 1) : prev.warning,
             }));
           }
 
           if (msg.type === "alert-acknowledged") {
-            setAlerts((prev) =>
-              prev.map((a) => (a.id === msg.data.id ? { ...a, status: "ACKNOWLEDGED" } : a))
-            );
+            setAlerts((prev) => prev.map((a) => (a.id === msg.data.id ? { ...a, status: "ACKNOWLEDGED" } : a)));
           }
         } catch (e) {
           console.warn("[ws] could not parse message", e);
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (cancelled) return;
         setWsStatus("disconnected");
-        reconnectTimer = setTimeout(connect, 3000);
+        if (event?.code === SESSION_REVOKED_CODE) return; // the REST 401 handler signs the user out
+        reconnectTimer = setTimeout(connect, reconnectDelay(attempt));
+        attempt += 1;
       };
 
       ws.onerror = () => {
@@ -147,7 +152,7 @@ export function useIoTWebSocket({ apiBase, authToken }) {
         wsRef.current.close();
       }
     };
-  }, [authToken, apiBase, appendHistory]);
+  }, [enabled, appendHistory]);
 
   return {
     wsStatus,

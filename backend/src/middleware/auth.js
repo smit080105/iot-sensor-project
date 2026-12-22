@@ -1,6 +1,8 @@
 const crypto = require("crypto");
 const { verifyToken } = require("../authUtil");
 const pool = require("../db");
+const logger = require("../logger");
+const { getSessionToken, isCsrfSafe } = require("../session");
 
 const API_KEY = process.env.API_KEY || "";
 
@@ -21,16 +23,30 @@ function isValidApiKey(candidate) {
 
 /**
  * Universal Authentication Middleware
- * Validates either:
- * 1. Modern JWT session: Authorization: Bearer <token>
- * 2. Legacy / Service Account header: x-api-key: <API_KEY>
+ * Validates, in order:
+ * 1. Browser session: httpOnly `remonet_session` cookie (dashboard)
+ * 2. JWT bearer token: Authorization: Bearer <token> (scripts, API clients)
+ * 3. Service account header: x-api-key: <API_KEY>
+ *
+ * Cookie-authenticated, state-changing requests must also send
+ * X-Requested-With (CSRF guard, see session.js). Bearer/API-key requests
+ * are not exposed to CSRF because browsers never attach them automatically.
  */
 async function authenticateToken(req, res, next) {
   const authHeader = req.header("authorization");
   let token = null;
+  let viaCookie = false;
 
   if (authHeader && authHeader.startsWith("Bearer ")) {
     token = authHeader.slice(7).trim();
+  } else {
+    token = getSessionToken(req);
+    viaCookie = Boolean(token);
+  }
+
+  if (viaCookie && !isCsrfSafe(req)) {
+    logger.warn(`[auth] Rejected ${req.method} ${req.originalUrl}: cookie session without CSRF header`);
+    return res.status(403).json({ error: "Missing X-Requested-With header (CSRF protection)." });
   }
 
   // 1. Verify JWT Token if provided
@@ -49,11 +65,11 @@ async function authenticateToken(req, res, next) {
         req.user = user;
         return next();
       } catch (err) {
-        console.error("[auth] Failed to validate current user session:", err.message);
+        logger.error("[auth] Failed to validate current user session:", err.message);
         return res.status(503).json({ error: "Authentication service is temporarily unavailable." });
       }
     }
-    console.warn(`[auth] Rejected request to ${req.method} ${req.originalUrl} — invalid/expired JWT token`);
+    logger.warn(`[auth] Rejected request to ${req.method} ${req.originalUrl} — invalid/expired JWT token`);
     return res.status(401).json({ error: "Session expired or invalid token. Please log in again." });
   }
 
@@ -64,7 +80,7 @@ async function authenticateToken(req, res, next) {
     return next();
   }
 
-  console.warn(`[auth] Unauthorized access attempt to ${req.method} ${req.originalUrl}`);
+  logger.warn(`[auth] Unauthorized access attempt to ${req.method} ${req.originalUrl}`);
   return res.status(401).json({ error: "Unauthorized: Missing authentication token or valid API key." });
 }
 
@@ -78,7 +94,7 @@ function requireRole(role) {
       return res.status(401).json({ error: "Unauthorized: Please log in." });
     }
     if (req.user.role !== role) {
-      console.warn(`[rbac] Access denied for user ${req.user.username} (${req.user.role}) — requires ${role}`);
+      logger.warn(`[rbac] Access denied for user ${req.user.username} (${req.user.role}) — requires ${role}`);
       return res.status(403).json({ error: `Forbidden: This action requires '${role}' privileges.` });
     }
     next();
@@ -91,8 +107,12 @@ function requireAnyRole(roles) {
       return res.status(401).json({ error: "Unauthorized: Please log in." });
     }
     if (!roles.includes(req.user.role)) {
-      console.warn(`[rbac] Access denied for user ${req.user.username} (${req.user.role}) — requires one of: ${roles.join(", ")}`);
-      return res.status(403).json({ error: `Forbidden: This action requires one of these roles: ${roles.join(", ")}.` });
+      logger.warn(
+        `[rbac] Access denied for user ${req.user.username} (${req.user.role}) — requires one of: ${roles.join(", ")}`
+      );
+      return res
+        .status(403)
+        .json({ error: `Forbidden: This action requires one of these roles: ${roles.join(", ")}.` });
     }
     next();
   };

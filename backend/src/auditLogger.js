@@ -1,4 +1,5 @@
 const pool = require("./db");
+const logger = require("./logger");
 
 // Helper to extract client IP address
 function getClientIp(req) {
@@ -8,7 +9,8 @@ function getClientIp(req) {
     const ips = String(forwarded).split(",");
     return ips[0].trim();
   }
-  const rawIp = (req.socket && req.socket.remoteAddress) || (req.connection && req.connection.remoteAddress) || "127.0.0.1";
+  const rawIp =
+    (req.socket && req.socket.remoteAddress) || (req.connection && req.connection.remoteAddress) || "127.0.0.1";
   return rawIp.replace(/^.*:/, "");
 }
 
@@ -30,10 +32,10 @@ async function logAuditEvent({
       [userId, username, action, resourceType, resourceId, ipAddress, JSON.stringify(details)]
     );
 
-    console.log(`[audit] ${action} by ${username} from ${ipAddress} on ${resourceType}:${resourceId || "global"}`);
+    logger.info(`[audit] ${action} by ${username} from ${ipAddress} on ${resourceType}:${resourceId || "global"}`);
     return res.rows[0];
   } catch (err) {
-    console.error("[audit] Failed to write audit event:", err.message);
+    logger.error("[audit] Failed to write audit event:", err.message);
     return null;
   }
 }
@@ -57,9 +59,9 @@ async function initAuditTable() {
       CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs (created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs (user_id);
     `);
-    console.log("[audit] Audit logs table initialized successfully");
+    logger.info("[audit] Audit logs table initialized successfully");
   } catch (err) {
-    console.error("[audit] Failed to initialize audit logs table:", err.message);
+    logger.error("[audit] Failed to initialize audit logs table:", err.message);
   }
 }
 

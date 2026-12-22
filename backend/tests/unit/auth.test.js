@@ -6,12 +6,7 @@ jest.mock("../../src/db", () => ({
   query: (...args) => mockAuthDbQuery(...args),
 }));
 
-const {
-  hashPassword,
-  comparePassword,
-  generateToken,
-  verifyToken,
-} = require("../../src/authUtil");
+const { hashPassword, comparePassword, generateToken, verifyToken } = require("../../src/authUtil");
 
 const {
   authenticateToken,
@@ -186,9 +181,7 @@ describe("Authentication & RBAC Unit Tests", () => {
 
       expect(next).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(401);
-      expect(res.json).toHaveBeenCalledWith(
-        expect.objectContaining({ error: expect.stringMatching(/unauthorized/i) })
-      );
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.stringMatching(/unauthorized/i) }));
     });
 
     it("should reject requests missing both JWT and API key with 401", () => {
@@ -230,9 +223,7 @@ describe("Authentication & RBAC Unit Tests", () => {
 
       expect(next).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(res.json).toHaveBeenCalledWith(
-        expect.objectContaining({ error: expect.stringMatching(/forbidden/i) })
-      );
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.stringMatching(/forbidden/i) }));
     });
 
     it("should return 401 if user is not authenticated on requireRole", () => {

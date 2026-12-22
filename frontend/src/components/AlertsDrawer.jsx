@@ -18,7 +18,15 @@ export default function AlertsDrawer({
       <div className="alerts-drawer" onClick={(e) => e.stopPropagation()}>
         <div className="alerts-drawer-header">
           <div className="alerts-drawer-title-group">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="alert-drawer-icon">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className="alert-drawer-icon"
+            >
               <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
               <line x1="12" y1="9" x2="12" y2="13" />
               <line x1="12" y1="17" x2="12.01" y2="17" />
@@ -60,14 +68,9 @@ export default function AlertsDrawer({
             </div>
           ) : (
             alerts.map((a) => (
-              <div
-                key={a.id}
-                className={`alert-card ${a.severity.toLowerCase()} ${a.status.toLowerCase()}`}
-              >
+              <div key={a.id} className={`alert-card ${a.severity.toLowerCase()} ${a.status.toLowerCase()}`}>
                 <div className="alert-card-header">
-                  <span className={`alert-severity-tag ${a.severity.toLowerCase()}`}>
-                    {a.severity}
-                  </span>
+                  <span className={`alert-severity-tag ${a.severity.toLowerCase()}`}>{a.severity}</span>
                   <span className="alert-device-tag">{a.dongle_id || a.mac_address}</span>
                   <span className="alert-time">{timeAgo(a.created_at)}</span>
                 </div>
@@ -76,14 +79,15 @@ export default function AlertsDrawer({
 
                 {a.reading_value !== null && a.reading_value !== undefined && (
                   <div className="alert-metric-badge">
-                    Reading: <strong>{a.reading_value} {a.unit || ""}</strong>
+                    Reading:{" "}
+                    <strong>
+                      {a.reading_value} {a.unit || ""}
+                    </strong>
                   </div>
                 )}
 
                 <div className="alert-card-footer">
-                  <span className={`alert-status-badge ${a.status.toLowerCase()}`}>
-                    Status: {a.status}
-                  </span>
+                  <span className={`alert-status-badge ${a.status.toLowerCase()}`}>Status: {a.status}</span>
                   <div className="alert-actions">
                     {a.status === "ACTIVE" && (
                       <button

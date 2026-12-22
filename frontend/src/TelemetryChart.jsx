@@ -1,20 +1,10 @@
 import React, { useMemo, useState } from "react";
-import {
-  ResponsiveContainer,
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ReferenceLine,
-} from "recharts";
-
-export const HIGH_TEMP_THRESHOLD = 28; // °C
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from "recharts";
+import { addMovingAverage } from "./utils/series";
 
 const COLOR_TEMP = "#ef4444"; // Coral/Red
 const COLOR_HUMIDITY = "#0ea5e9"; // Cyan/Blue
+const COLOR_AVERAGE = "#8b5cf6";
 const COLOR_BG_TOOLTIP = "#ffffff";
 const COLOR_BORDER_TOOLTIP = "#cbd5e1";
 
@@ -48,26 +38,38 @@ function buildCorrelationSeries(temperature, humidity) {
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {
     return (
-      <div className="custom-chart-tooltip" style={{
-        backgroundColor: COLOR_BG_TOOLTIP,
-        border: `1px solid ${COLOR_BORDER_TOOLTIP}`,
-        padding: "8px 12px",
-        borderRadius: "6px",
-        boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05)"
-      }}>
-        <p className="tooltip-time" style={{ margin: "0 0 4px 0", fontSize: "0.75rem", color: "#64748b", fontWeight: "600" }}>
+      <div
+        className="custom-chart-tooltip"
+        style={{
+          backgroundColor: COLOR_BG_TOOLTIP,
+          border: `1px solid ${COLOR_BORDER_TOOLTIP}`,
+          padding: "8px 12px",
+          borderRadius: "6px",
+          boxShadow: "0 4px 6px -1px rgba(0, 0, 0, 0.05)",
+        }}
+      >
+        <p
+          className="tooltip-time"
+          style={{ margin: "0 0 4px 0", fontSize: "0.75rem", color: "#64748b", fontWeight: "600" }}
+        >
           Time: {label}
         </p>
         {payload.map((item, idx) => (
           <div key={idx} style={{ display: "flex", alignItems: "center", gap: "6px", margin: "2px 0" }}>
-            <span style={{
-              width: "8px",
-              height: "8px",
-              borderRadius: "50%",
-              backgroundColor: item.color || item.stroke
-            }} />
+            <span
+              style={{
+                width: "8px",
+                height: "8px",
+                borderRadius: "50%",
+                backgroundColor: item.color || item.stroke,
+              }}
+            />
             <span style={{ fontSize: "0.8rem", color: "#334155", fontWeight: "500" }}>
-              {item.name}: <strong style={{ color: "#0f172a" }}>{Number(item.value).toFixed(1)}{item.unit || ""}</strong>
+              {item.name}:{" "}
+              <strong style={{ color: "#0f172a" }}>
+                {Number(item.value).toFixed(1)}
+                {item.unit || ""}
+              </strong>
             </span>
           </div>
         ))}
@@ -79,16 +81,20 @@ const CustomTooltip = ({ active, payload, label }) => {
 
 export default function TelemetryChart({ temperature, humidity, loading = false, error = null }) {
   const [mode, setMode] = useState("correlation"); // default to correlation / common view
+  const [showAverage, setShowAverage] = useState(false);
 
   const tempSeries = useMemo(
-    () => temperature.map((p) => ({ timeLabel: fmtTime(p.received_at), value: Number(p.value) })),
+    () => addMovingAverage(temperature.map((p) => ({ timeLabel: fmtTime(p.received_at), value: Number(p.value) }))),
     [temperature]
   );
   const humSeries = useMemo(
-    () => humidity.map((p) => ({ timeLabel: fmtTime(p.received_at), value: Number(p.value) })),
+    () => addMovingAverage(humidity.map((p) => ({ timeLabel: fmtTime(p.received_at), value: Number(p.value) }))),
     [humidity]
   );
-  const corrSeries = useMemo(() => buildCorrelationSeries(temperature, humidity), [temperature, humidity]);
+  const corrSeries = useMemo(
+    () => addMovingAverage(buildCorrelationSeries(temperature, humidity), "temperature"),
+    [temperature, humidity]
+  );
 
   const empty =
     (mode === "temperature" && tempSeries.length === 0) ||
@@ -109,12 +115,11 @@ export default function TelemetryChart({ temperature, humidity, loading = false,
           </p>
         </div>
         <div className="chart-controls">
-          <select 
-            id="chart-mode" 
-            value={mode} 
-            onChange={(e) => setMode(e.target.value)}
-            className="chart-select"
-          >
+          <label className="filter-label">
+            <input type="checkbox" checked={showAverage} onChange={(e) => setShowAverage(e.target.checked)} /> 5-point
+            average
+          </label>
+          <select id="chart-mode" value={mode} onChange={(e) => setMode(e.target.value)} className="chart-select">
             <option value="temperature">Temperature Line Only</option>
             <option value="humidity">Humidity Line Only</option>
             <option value="correlation">Common (Correlation)</option>
@@ -133,7 +138,15 @@ export default function TelemetryChart({ temperature, humidity, loading = false,
           </div>
         ) : empty ? (
           <div className="chart-empty-state">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="empty-icon">
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              className="empty-icon"
+            >
               <path d="M3 3v18h18" />
               <path d="M18.7 8l-5.1 5.2-2.8-2.7L7 14.3" />
             </svg>
@@ -148,21 +161,27 @@ export default function TelemetryChart({ temperature, humidity, loading = false,
                   <XAxis dataKey="timeLabel" stroke="#94a3b8" fontSize={11} minTickGap={40} tickLine={false} />
                   <YAxis stroke="#94a3b8" fontSize={11} domain={["auto", "auto"]} unit="°C" tickLine={false} />
                   <Tooltip content={<CustomTooltip />} />
-                  <ReferenceLine
-                    y={HIGH_TEMP_THRESHOLD}
-                    stroke="#f43f5e"
-                    strokeDasharray="4 4"
-                    strokeWidth={1.5}
-                    label={{ 
-                      value: `High Limit (${HIGH_TEMP_THRESHOLD}°C)`, 
-                      fill: "#f43f5e", 
-                      fontSize: 10, 
-                      position: "insideBottomRight",
-                      fontWeight: "600",
-                      offset: 10
-                    }}
+                  <Line
+                    type="monotone"
+                    dataKey="value"
+                    name="Temperature"
+                    unit="°C"
+                    stroke={COLOR_TEMP}
+                    dot={false}
+                    strokeWidth={2}
+                    activeDot={{ r: 5 }}
                   />
-                  <Line type="monotone" dataKey="value" name="Temperature" unit="°C" stroke={COLOR_TEMP} dot={false} strokeWidth={2} activeDot={{ r: 5 }} />
+                  {showAverage && (
+                    <Line
+                      type="monotone"
+                      dataKey="movingAverage"
+                      name="5-point average"
+                      unit="°C"
+                      stroke={COLOR_AVERAGE}
+                      dot={false}
+                      strokeWidth={2}
+                    />
+                  )}
                 </LineChart>
               </ResponsiveContainer>
             )}
@@ -174,7 +193,27 @@ export default function TelemetryChart({ temperature, humidity, loading = false,
                   <XAxis dataKey="timeLabel" stroke="#94a3b8" fontSize={11} minTickGap={40} tickLine={false} />
                   <YAxis stroke="#94a3b8" fontSize={11} domain={["auto", "auto"]} unit="%" tickLine={false} />
                   <Tooltip content={<CustomTooltip />} />
-                  <Line type="monotone" dataKey="value" name="Humidity" unit="%" stroke={COLOR_HUMIDITY} dot={false} strokeWidth={2} activeDot={{ r: 5 }} />
+                  <Line
+                    type="monotone"
+                    dataKey="value"
+                    name="Humidity"
+                    unit="%"
+                    stroke={COLOR_HUMIDITY}
+                    dot={false}
+                    strokeWidth={2}
+                    activeDot={{ r: 5 }}
+                  />
+                  {showAverage && (
+                    <Line
+                      type="monotone"
+                      dataKey="movingAverage"
+                      name="5-point average"
+                      unit="%"
+                      stroke={COLOR_AVERAGE}
+                      dot={false}
+                      strokeWidth={2}
+                    />
+                  )}
                 </LineChart>
               </ResponsiveContainer>
             )}
@@ -184,13 +223,66 @@ export default function TelemetryChart({ temperature, humidity, loading = false,
                 <LineChart data={corrSeries} margin={{ top: 15, right: -15, left: -20, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                   <XAxis dataKey="timeLabel" stroke="#94a3b8" fontSize={11} minTickGap={40} tickLine={false} />
-                  <YAxis yAxisId="left" stroke="#94a3b8" fontSize={11} domain={["auto", "auto"]} unit="°C" tickLine={false} />
-                  <YAxis yAxisId="right" orientation="right" stroke="#94a3b8" fontSize={11} domain={["auto", "auto"]} unit="%" tickLine={false} />
+                  <YAxis
+                    yAxisId="left"
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    domain={["auto", "auto"]}
+                    unit="°C"
+                    tickLine={false}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    stroke="#94a3b8"
+                    fontSize={11}
+                    domain={["auto", "auto"]}
+                    unit="%"
+                    tickLine={false}
+                  />
                   <Tooltip content={<CustomTooltip />} />
-                  <Legend verticalAlign="top" height={36} iconType="circle" iconSize={8} wrapperStyle={{ fontSize: "0.8rem", color: "#475569" }} />
-                  <ReferenceLine yAxisId="left" y={HIGH_TEMP_THRESHOLD} stroke="#f43f5e" strokeDasharray="4 4" strokeWidth={1.5} />
-                  <Line yAxisId="left" type="monotone" dataKey="temperature" name="Temperature" unit="°C" stroke={COLOR_TEMP} dot={false} strokeWidth={2} connectNulls />
-                  <Line yAxisId="right" type="monotone" dataKey="humidity" name="Humidity" unit="%" stroke={COLOR_HUMIDITY} dot={false} strokeWidth={2} connectNulls />
+                  <Legend
+                    verticalAlign="top"
+                    height={36}
+                    iconType="circle"
+                    iconSize={8}
+                    wrapperStyle={{ fontSize: "0.8rem", color: "#475569" }}
+                  />
+                  <Line
+                    yAxisId="left"
+                    type="monotone"
+                    dataKey="temperature"
+                    name="Temperature"
+                    unit="°C"
+                    stroke={COLOR_TEMP}
+                    dot={false}
+                    strokeWidth={2}
+                    connectNulls
+                  />
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="humidity"
+                    name="Humidity"
+                    unit="%"
+                    stroke={COLOR_HUMIDITY}
+                    dot={false}
+                    strokeWidth={2}
+                    connectNulls
+                  />
+                  {showAverage && (
+                    <Line
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="movingAverage"
+                      name="Temperature 5-point average"
+                      unit="°C"
+                      stroke={COLOR_AVERAGE}
+                      dot={false}
+                      strokeWidth={2}
+                      connectNulls
+                    />
+                  )}
                 </LineChart>
               </ResponsiveContainer>
             )}

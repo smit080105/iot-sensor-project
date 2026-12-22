@@ -6,6 +6,10 @@ const { getDeviceByMac, getMacByDongleId } = require("./deviceRegistry");
 const { broadcast } = require("./ws");
 const { evaluateReadingAlerts, resolveInactivityAlert } = require("./alertEngine");
 const { recordDeviceStatusEvent } = require("./statusHistory");
+const { parsePayload, schemas } = require("./validation");
+const { metrics } = require("./observability");
+const { setMqttConnected } = require("./mqttState");
+const logger = require("./logger");
 
 // Default certificate paths (auto-resolving for local dev and Docker container)
 const DEFAULT_CERTS_DIR = path.resolve(__dirname, "../../certs");
@@ -25,7 +29,6 @@ const MQTT_AUTH_MODE = (process.env.MQTT_AUTH_MODE || "mtls").toLowerCase();
 const MQTT_USERNAME = process.env.MQTT_USERNAME;
 const MQTT_PASSWORD = process.env.MQTT_PASSWORD;
 const PUBLIC_TEST_BROKERS = new Set(["broker.emqx.io", "broker-cn.emqx.io"]);
-
 
 // Application-level pairing secret used in addition to mTLS identity and certificate-scoped topic permissions.
 const PAIRING_TOKEN = process.env.PAIRING_TOKEN;
@@ -66,7 +69,11 @@ const COMMAND_ACK_TOPIC_RE = /^device_remo\/([^/]+)\/command_ack$/;
 const SENSOR_FIELD_ALIASES = [
   { aliases: ["Temperature", "temperature", "temp", "Temp", "TEMPERATURE"], type: "temperature", unit: "C" },
   { aliases: ["Humidity", "humidity", "humid", "Humid", "HUMIDITY", "RH", "rh"], type: "humidity", unit: "%" },
-  { aliases: ["Ambient_light", "ambient_light", "AmbientLight", "Ambient_Light", "ambientLight"], type: "ambient_light", unit: "lux" },
+  {
+    aliases: ["Ambient_light", "ambient_light", "AmbientLight", "Ambient_Light", "ambientLight"],
+    type: "ambient_light",
+    unit: "lux",
+  },
   { aliases: ["Accel_x", "accel_x", "Ax", "ax", "accelX"], type: "accel_x", unit: "g" },
   { aliases: ["Accel_y", "accel_y", "Ay", "ay", "accelY"], type: "accel_y", unit: "g" },
   { aliases: ["Accel_z", "accel_z", "Az", "az", "accelZ"], type: "accel_z", unit: "g" },
@@ -125,7 +132,7 @@ function extractReadings(dataObj) {
         const rawValue = flat[alias];
         const numValue = typeof rawValue === "string" ? Number(rawValue) : rawValue;
         if (typeof numValue !== "number" || Number.isNaN(numValue)) {
-          console.warn(`[mqtt] Skipping ${alias}: non-numeric value`, rawValue);
+          logger.warn(`[mqtt] Skipping ${alias}: non-numeric value`, rawValue);
           break;
         }
         readings.push({ type: field.type, value: numValue, unit: field.unit });
@@ -151,7 +158,9 @@ function getRecentRegAttempts() {
 
 function startMqttSubscriber() {
   if (!MQTT_URL) {
-    throw new Error("MQTT_URL is required. Configure a private broker explicitly; public test brokers must be selected deliberately.");
+    throw new Error(
+      "MQTT_URL is required. Configure a private broker explicitly; public test brokers must be selected deliberately."
+    );
   }
   let brokerUrl;
   try {
@@ -172,7 +181,9 @@ function startMqttSubscriber() {
     throw new Error("Production requires MQTT_BROKER_MODE=private.");
   }
   if (PUBLIC_TEST_BROKERS.has(brokerUrl.hostname) && MQTT_BROKER_MODE !== "public-test") {
-    throw new Error("broker.emqx.io is a shared public test broker. Set MQTT_BROKER_MODE=public-test only for non-production use.");
+    throw new Error(
+      "broker.emqx.io is a shared public test broker. Set MQTT_BROKER_MODE=public-test only for non-production use."
+    );
   }
   if (MQTT_BROKER_MODE === "public-test" && process.env.NODE_ENV === "production") {
     throw new Error("A public test broker cannot be used in production.");
@@ -184,9 +195,14 @@ function startMqttSubscriber() {
     throw new Error("Private brokers require MQTT_AUTH_MODE=mtls or password.");
   }
   if (MQTT_AUTH_MODE === "none" && (MQTT_BROKER_MODE !== "public-test" || process.env.NODE_ENV === "production")) {
-    throw new Error("Unauthenticated MQTT is allowed only for an explicitly selected non-production public test broker.");
+    throw new Error(
+      "Unauthenticated MQTT is allowed only for an explicitly selected non-production public test broker."
+    );
   }
-  if (brokerUrl.protocol !== "mqtts:" && (process.env.NODE_ENV === "production" || process.env.MQTT_ALLOW_INSECURE !== "true")) {
+  if (
+    brokerUrl.protocol !== "mqtts:" &&
+    (process.env.NODE_ENV === "production" || process.env.MQTT_ALLOW_INSECURE !== "true")
+  ) {
     throw new Error("MQTT requires TLS. For local-only development, set MQTT_ALLOW_INSECURE=true explicitly.");
   }
   if (!PAIRING_TOKEN) {
@@ -195,7 +211,8 @@ function startMqttSubscriber() {
         "Set a long, random PAIRING_TOKEN in backend/.env (see .env.example)."
     );
   }
-  if (PAIRING_TOKEN.length < 16) console.warn("[mqtt] PAIRING_TOKEN is shorter than 16 characters; use a long random value.");
+  if (PAIRING_TOKEN.length < 16)
+    logger.warn("[mqtt] PAIRING_TOKEN is shorter than 16 characters; use a long random value.");
 
   const mqttOptions = {
     clientId: "backend-service-" + Math.random().toString(16).slice(2, 8),
@@ -212,9 +229,9 @@ function startMqttSubscriber() {
       mqttOptions.ca = [fs.readFileSync(MQTT_CA_CERT_PATH)];
       mqttOptions.cert = fs.readFileSync(MQTT_CLIENT_CERT_PATH);
       mqttOptions.key = fs.readFileSync(MQTT_CLIENT_KEY_PATH);
-      console.log("[mqtt] Using mutual TLS client identity from:", MQTT_CLIENT_CERT_PATH);
+      logger.info("[mqtt] Using mutual TLS client identity from:", MQTT_CLIENT_CERT_PATH);
     } catch (certErr) {
-      console.error("[mqtt] Failed to read mTLS certificates:", certErr.message);
+      logger.error("[mqtt] Failed to read mTLS certificates:", certErr.message);
       throw certErr;
     }
   } else if (MQTT_AUTH_MODE === "password") {
@@ -225,85 +242,140 @@ function startMqttSubscriber() {
     mqttOptions.username = MQTT_USERNAME;
     mqttOptions.password = MQTT_PASSWORD;
   } else {
-    console.warn("[mqtt] Connecting without broker authentication in public-test mode. Do not use sensitive data.");
+    logger.warn("[mqtt] Connecting without broker authentication in public-test mode. Do not use sensitive data.");
   }
 
   const client = mqtt.connect(MQTT_URL, mqttOptions);
   mqttClient = client;
 
-
   client.on("connect", () => {
-    console.log(`[mqtt] connected to broker ${MQTT_URL}`);
-    for (const topic of [REG_TOPIC_FILTER, TELEMETRY_TOPIC_FILTER, STATUS_TOPIC_FILTER, FEED_TOPIC_FILTER, COMMAND_ACK_TOPIC_FILTER]) {
+    setMqttConnected(true);
+    logger.info(`[mqtt] connected to broker ${MQTT_URL}`);
+    for (const topic of [
+      REG_TOPIC_FILTER,
+      TELEMETRY_TOPIC_FILTER,
+      STATUS_TOPIC_FILTER,
+      FEED_TOPIC_FILTER,
+      COMMAND_ACK_TOPIC_FILTER,
+    ]) {
       client.subscribe(topic, (err) => {
-        if (err) console.error(`[mqtt] subscribe error (${topic}):`, err.message);
-        else console.log(`[mqtt] subscribed to ${topic}`);
+        if (err) logger.error(`[mqtt] subscribe error (${topic}):`, err.message);
+        else logger.info(`[mqtt] subscribed to ${topic}`);
       });
     }
   });
 
-  client.on("message", async (topic, payloadBuf) => {
-    const raw = payloadBuf.toString();
-    let payload;
-    try {
-      payload = JSON.parse(raw);
-    } catch {
-      console.warn(`[mqtt] Ignored non-JSON message on ${topic}; payload omitted from logs.`);
-      if (REG_TOPIC_RE.test(topic)) {
-        logRegAttempt({ topic, raw: "[invalid JSON payload redacted]", mac: null, result: "invalid JSON" });
-      }
-      return;
-    }
-
-    const registrationMatch = topic.match(REG_TOPIC_RE);
-    if (registrationMatch) {
-      return handleDeviceReg(client, registrationMatch[1], payload);
-    }
-
-    const telemetryMatch = topic.match(TELEMETRY_TOPIC_RE);
-    if (telemetryMatch) {
-      return handleTelemetry(client, telemetryMatch[1], payload);
-    }
-
-    const statusMatch = topic.match(STATUS_TOPIC_RE);
-    if (statusMatch) {
-      return handleStatus(statusMatch[1], payload);
-    }
-
-    const feedMatch = topic.match(FEED_TOPIC_RE);
-    if (feedMatch) {
-      return handleFeed(feedMatch[1], payload);
-    }
-
-    const commandAckMatch = topic.match(COMMAND_ACK_TOPIC_RE);
-    if (commandAckMatch) {
-      return handleCommandAck(commandAckMatch[1], payload);
-    }
-  });
+  client.on("message", (topic, payloadBuf) => processMessage(client, topic, payloadBuf));
 
   client.on("error", (err) => {
-    console.error("[mqtt] connection error:", err.message);
+    logger.error("[mqtt] connection error:", err.message);
   });
+  client.on("close", () => setMqttConnected(false));
+  client.on("offline", () => {
+    setMqttConnected(false);
+    logger.warn("[mqtt] broker offline; the client will keep retrying");
+  });
+  client.on("reconnect", () => logger.info("[mqtt] reconnecting to broker"));
 
   return client;
 }
 
+// Topic routing table: which handler and payload schema apply to each topic.
+const ROUTES = [
+  {
+    kind: "register",
+    re: REG_TOPIC_RE,
+    schema: schemas.registrationPayload,
+    handle: (c, id, p) => handleDeviceReg(c, id, p),
+  },
+  {
+    kind: "telemetry",
+    re: TELEMETRY_TOPIC_RE,
+    schema: schemas.telemetryPayload,
+    handle: (c, id, p) => handleTelemetry(c, id, p),
+  },
+  { kind: "status", re: STATUS_TOPIC_RE, schema: schemas.statusPayload, handle: (c, id, p) => handleStatus(id, p) },
+  { kind: "feed", re: FEED_TOPIC_RE, schema: schemas.feedPayload, handle: (c, id, p) => handleFeed(id, p) },
+  {
+    kind: "command_ack",
+    re: COMMAND_ACK_TOPIC_RE,
+    schema: schemas.commandAckPayload,
+    handle: (c, id, p) => handleCommandAck(id, p),
+  },
+];
+
+const MAX_PAYLOAD_BYTES = 64 * 1024;
+
+/**
+ * Parses, validates and dispatches one MQTT message. Exported for tests.
+ * Every message is counted in iot_mqtt_messages_total{kind,outcome}.
+ */
+async function processMessage(client, topic, payloadBuf) {
+  const route = ROUTES.find((r) => r.re.test(topic));
+  if (!route) return;
+  const dongleId = topic.match(route.re)[1];
+  const stopTimer = metrics.mqttIngestDuration.startTimer({ kind: route.kind });
+  const count = (outcome) => metrics.mqttMessagesTotal.inc({ kind: route.kind, outcome });
+
+  try {
+    if (payloadBuf.length > MAX_PAYLOAD_BYTES) {
+      logger.warn(`[mqtt] Dropped ${payloadBuf.length}-byte message on ${topic} (limit ${MAX_PAYLOAD_BYTES}).`);
+      count("too_large");
+      return;
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(payloadBuf.toString());
+    } catch {
+      logger.warn(`[mqtt] Ignored non-JSON message on ${topic}; payload omitted from logs.`);
+      if (route.kind === "register") {
+        logRegAttempt({ topic, raw: "[invalid JSON payload redacted]", mac: null, result: "invalid JSON" });
+      }
+      count("invalid_json");
+      return;
+    }
+
+    const parsed = parsePayload(route.schema, payload);
+    if (!parsed.ok) {
+      logger.warn(`[mqtt] Rejected malformed ${route.kind} payload from ${dongleId}: ${parsed.reason}`);
+      if (route.kind === "register") {
+        logRegAttempt({ topic, raw: "[malformed payload redacted]", mac: null, result: "malformed payload" });
+      }
+      if (route.kind === "telemetry") {
+        const mid = payload && typeof payload === "object" ? (payload.mid ?? null) : null;
+        publishAck(client, dongleId, mid, false, "malformed payload");
+      }
+      count("invalid_schema");
+      return;
+    }
+
+    await route.handle(client, dongleId, parsed.data);
+    count("processed");
+  } catch (err) {
+    logger.error(`[mqtt] Unhandled error processing ${route.kind} from ${dongleId}:`, err);
+    count("error");
+  } finally {
+    stopTimer();
+  }
+}
+
 // Registration requests arrive on device_remo/<dongle_id>/register. The mTLS certificate identity and registered MAC must match.
 async function handleDeviceReg(client, topicDongleId, payload) {
-  const rawMac = payload.mac_address ?? payload.mac ?? payload.macAddress ?? payload.MAC ?? '';
+  const rawMac = payload.mac_address ?? payload.mac ?? payload.macAddress ?? payload.MAC ?? "";
   const mac = String(rawMac).toUpperCase();
   const token = payload.token;
   const registrationTopic = `device_remo/${topicDongleId}/register`;
-  const safeRaw = JSON.stringify({ ...payload, token: token ? '[REDACTED]' : undefined });
+  const safeRaw = JSON.stringify({ ...payload, token: token ? "[REDACTED]" : undefined });
 
-  console.log(`[mqtt] Registration received on ${registrationTopic}: ${safeRaw}`);
+  logger.info(`[mqtt] Registration received on ${registrationTopic}: ${safeRaw}`);
   if (!mac) {
-    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac: null, result: 'missing mac_address' });
+    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac: null, result: "missing mac_address" });
     return;
   }
-  if (typeof token !== 'string' || token !== PAIRING_TOKEN) {
-    console.warn(`[mqtt] Registration rejected for ${mac}: invalid pairing token.`);
-    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: 'invalid token' });
+  if (typeof token !== "string" || token !== PAIRING_TOKEN) {
+    logger.warn(`[mqtt] Registration rejected for ${mac}: invalid pairing token.`);
+    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: "invalid token" });
     return;
   }
 
@@ -311,18 +383,25 @@ async function handleDeviceReg(client, topicDongleId, payload) {
   try {
     device = await getDeviceByMac(mac);
   } catch (err) {
-    console.error(`[mqtt] DB lookup failed for ${mac}:`, err.message);
-    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: 'db error' });
+    logger.error(`[mqtt] DB lookup failed for ${mac}:`, err.message);
+    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: "db error" });
     return;
   }
   if (!device) {
-    console.warn(`[mqtt] Registration rejected for ${mac}: device is not in the uploaded registry.`);
-    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: 'not in CSV registry' });
+    logger.warn(`[mqtt] Registration rejected for ${mac}: device is not in the uploaded registry.`);
+    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: "not in CSV registry" });
     return;
   }
   if (device.dongle_id !== topicDongleId) {
-    console.warn(`[mqtt] Registration rejected for ${mac}: certificate identity ${topicDongleId} does not match registered device ${device.dongle_id}.`);
-    logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: 'certificate identity does not match registered device' });
+    logger.warn(
+      `[mqtt] Registration rejected for ${mac}: certificate identity ${topicDongleId} does not match registered device ${device.dongle_id}.`
+    );
+    logRegAttempt({
+      topic: registrationTopic,
+      raw: safeRaw,
+      mac,
+      result: "certificate identity does not match registered device",
+    });
     return;
   }
 
@@ -335,15 +414,21 @@ async function handleDeviceReg(client, topicDongleId, payload) {
     product_type: device.product_type,
   };
   client.publish(replyTopic, JSON.stringify(regOkPayload), { qos: 1 }, (err) => {
-    if (err) console.error(`[mqtt] Error publishing ${replyTopic}:`, err.message);
-    else console.log(`[mqtt] Successfully published ${replyTopic} (QoS 1) for ${mac}`);
+    if (err) logger.error(`[mqtt] Error publishing ${replyTopic}:`, err.message);
+    else logger.info(`[mqtt] Successfully published ${replyTopic} (QoS 1) for ${mac}`);
   });
-  logRegAttempt({ topic: registrationTopic, raw: safeRaw, mac, result: 'ok: registration acknowledgement sent', regOkPayload });
+  logRegAttempt({
+    topic: registrationTopic,
+    raw: safeRaw,
+    mac,
+    result: "ok: registration acknowledgement sent",
+    regOkPayload,
+  });
 }
 
 async function handleCommandAck(dongleId, payload) {
   if (typeof payload.command_id !== "string" || typeof payload.success !== "boolean") {
-    console.warn(`[mqtt] Ignored malformed command acknowledgement from ${dongleId}.`);
+    logger.warn(`[mqtt] Ignored malformed command acknowledgement from ${dongleId}.`);
     return;
   }
   try {
@@ -356,12 +441,12 @@ async function handleCommandAck(dongleId, payload) {
       [dongleId, payload.success, payload.command_id]
     );
     if (!result.rowCount) {
-      console.warn(`[mqtt] No pending command matched acknowledgement from ${dongleId}.`);
+      logger.warn(`[mqtt] No pending command matched acknowledgement from ${dongleId}.`);
       return;
     }
     broadcast({ type: "device-command-ack", data: result.rows[0] });
   } catch (err) {
-    console.error(`[mqtt] Failed to save command acknowledgement from ${dongleId}:`, err.message);
+    logger.error(`[mqtt] Failed to save command acknowledgement from ${dongleId}:`, err.message);
   }
 }
 
@@ -376,7 +461,7 @@ async function handleTelemetry(client, topicDongleId, payload) {
   const payloadDongleId = payload.dongle_id;
 
   if (payloadDongleId && payloadDongleId !== topicDongleId) {
-    console.warn(
+    logger.warn(
       `[mqtt] Telemetry topic dongle_id (${topicDongleId}) doesn't match payload dongle_id ` +
         `(${payloadDongleId}) — using the topic's dongle_id as the source of truth.`
     );
@@ -385,7 +470,9 @@ async function handleTelemetry(client, topicDongleId, payload) {
   const mac = await getMacByDongleId(topicDongleId);
 
   if (!mac) {
-    console.warn(`[mqtt] Telemetry REJECTED — unknown dongle_id: ${topicDongleId} (not in uploaded CSV). Data not stored.`);
+    logger.warn(
+      `[mqtt] Telemetry REJECTED — unknown dongle_id: ${topicDongleId} (not in uploaded CSV). Data not stored.`
+    );
     publishAck(client, topicDongleId, mid, false, "dongle_id not registered");
     return;
   }
@@ -393,13 +480,14 @@ async function handleTelemetry(client, topicDongleId, payload) {
   // Log the raw payload every time — the fastest way to SEE exactly
   // what field names/casing her device is actually sending, in case a
   // sensor type goes missing.
-  console.log(`[mqtt] Telemetry raw payload from dongle ${topicDongleId}:`, payload);
+  // (debug level: enable with LOG_LEVEL=debug when diagnosing firmware field names)
+  logger.debug(`[mqtt] Telemetry raw payload from dongle ${topicDongleId}:`, payload);
 
   const dataObj = payload.data && typeof payload.data === "object" ? payload.data : payload;
   const readings = extractReadings(dataObj);
 
   if (readings.length === 0) {
-    console.warn(`[mqtt] Telemetry from ${mac} had no recognized sensor fields — ignored.`, payload);
+    logger.warn(`[mqtt] Telemetry from ${mac} had no recognized sensor fields — ignored.`, payload);
     publishAck(client, topicDongleId, mid, false, "no valid sensor fields in payload");
     return;
   }
@@ -414,9 +502,10 @@ async function handleTelemetry(client, topicDongleId, payload) {
         [mac, topicDongleId, r.type, r.value, r.unit]
       );
       storedRows.push(result.rows[0]);
+      metrics.sensorReadingsStored.inc({ sensor_type: r.type });
     }
 
-    console.log(
+    logger.info(
       `[mqtt] Stored telemetry from ${mac} (dongle ${topicDongleId}): ` +
         readings.map((r) => `${r.type}=${r.value}${r.unit}`).join(", ")
     );
@@ -425,14 +514,14 @@ async function handleTelemetry(client, topicDongleId, payload) {
 
     // Evaluate readings for autonomous threshold anomalies (high temp, voltage/current spikes)
     evaluateReadingAlerts(topicDongleId, mac, readings).catch((err) =>
-      console.error("[mqtt] Error evaluating alerts:", err.message)
+      logger.error("[mqtt] Error evaluating alerts:", err.message)
     );
 
     // Push straight to any connected dashboard — this is what makes the
     // UI update instantly instead of waiting on the next poll cycle.
     broadcast({ type: "raw-feed", data: storedRows });
   } catch (err) {
-    console.error("[mqtt] Failed to store telemetry:", err.message);
+    logger.error("[mqtt] Failed to store telemetry:", err.message);
     publishAck(client, topicDongleId, mid, false, "internal storage error");
   }
 }
@@ -443,7 +532,7 @@ async function handleTelemetry(client, topicDongleId, payload) {
 async function handleStatus(dongleId, payload) {
   const mac = await getMacByDongleId(dongleId);
   if (!mac) {
-    console.warn(`[mqtt] Status REJECTED — unknown dongle_id: ${dongleId} (not in uploaded CSV).`);
+    logger.warn(`[mqtt] Status REJECTED — unknown dongle_id: ${dongleId} (not in uploaded CSV).`);
     return;
   }
 
@@ -452,10 +541,7 @@ async function handleStatus(dongleId, payload) {
   const firmwareVersion = payload.firmware_version ?? payload.firmwareVersion ?? null;
 
   try {
-    const previousStatus = await pool.query(
-      "SELECT state FROM device_status WHERE dongle_id = $1",
-      [dongleId]
-    );
+    const previousStatus = await pool.query("SELECT state FROM device_status WHERE dongle_id = $1", [dongleId]);
     const result = await pool.query(
       `INSERT INTO device_status (dongle_id, mac_address, state, uptime_sec, updated_at)
        VALUES ($1, $2, $3, $4, now())
@@ -466,10 +552,10 @@ async function handleStatus(dongleId, payload) {
     );
     let reportedFirmware = null;
     if (firmwareVersion !== null) {
-      await pool.query(
-        "UPDATE devices SET firmware_version = $1 WHERE dongle_id = $2",
-        [String(firmwareVersion).slice(0, 100), dongleId]
-      );
+      await pool.query("UPDATE devices SET firmware_version = $1 WHERE dongle_id = $2", [
+        String(firmwareVersion).slice(0, 100),
+        dongleId,
+      ]);
       reportedFirmware = String(firmwareVersion).slice(0, 100);
     }
     const previousState = previousStatus.rows[0]?.state ?? null;
@@ -484,17 +570,17 @@ async function handleStatus(dongleId, payload) {
           uptimeSec,
         });
       } catch (historyErr) {
-        console.error("[mqtt] Failed to store device status event:", historyErr.message);
+        logger.error("[mqtt] Failed to store device status event:", historyErr.message);
       }
     }
-    console.log(`[mqtt] Status update for ${dongleId}: state=${state}, uptime_sec=${uptimeSec}`);
+    logger.info(`[mqtt] Status update for ${dongleId}: state=${state}, uptime_sec=${uptimeSec}`);
     resolveInactivityAlert(dongleId).catch(() => {});
     broadcast({
       type: "device-status",
       data: { ...result.rows[0], ...(reportedFirmware ? { firmware_version: reportedFirmware } : {}) },
     });
   } catch (err) {
-    console.error("[mqtt] Failed to store device status:", err.message);
+    logger.error("[mqtt] Failed to store device status:", err.message);
   }
 }
 
@@ -505,7 +591,7 @@ async function handleStatus(dongleId, payload) {
 async function handleFeed(dongleId, payload) {
   const mac = await getMacByDongleId(dongleId);
   if (!mac) {
-    console.warn(`[mqtt] Feed update REJECTED — unknown dongle_id: ${dongleId} (not in uploaded CSV).`);
+    logger.warn(`[mqtt] Feed update REJECTED — unknown dongle_id: ${dongleId} (not in uploaded CSV).`);
     return;
   }
 
@@ -518,11 +604,11 @@ async function handleFeed(dongleId, payload) {
        RETURNING dongle_id, mac_address, data, updated_at`,
       [dongleId, mac, JSON.stringify(payload)]
     );
-    console.log(`[mqtt] Feed update for ${dongleId}:`, payload);
+    logger.info(`[mqtt] Feed update for ${dongleId}:`, payload);
     resolveInactivityAlert(dongleId).catch(() => {});
     broadcast({ type: "device-feed", data: result.rows[0] });
   } catch (err) {
-    console.error("[mqtt] Failed to store device feed:", err.message);
+    logger.error("[mqtt] Failed to store device feed:", err.message);
   }
 }
 
@@ -534,19 +620,34 @@ function publishAck(client, dongleId, mid, ok, reason) {
   const ackTopic = `device_remo/${dongleId}/ack`;
   const ackPayload = ok ? { mid, ok } : { mid, ok, reason };
   client.publish(ackTopic, JSON.stringify(ackPayload));
-  console.log(`[mqtt] ack published on ${ackTopic}:`, ackPayload);
+  logger.debug(`[mqtt] ack published on ${ackTopic}:`, ackPayload);
+}
+
+/** Disconnects from the broker, letting in-flight publishes finish (graceful shutdown). */
+function stopMqttSubscriber() {
+  return new Promise((resolve) => {
+    if (!mqttClient) return resolve();
+    mqttClient.end(false, {}, () => {
+      setMqttConnected(false);
+      resolve();
+    });
+  });
 }
 
 module.exports = startMqttSubscriber;
+module.exports.stopMqttSubscriber = stopMqttSubscriber;
+module.exports.processMessage = processMessage;
+module.exports.extractReadings = extractReadings;
 module.exports.getRecentRegAttempts = getRecentRegAttempts;
-module.exports.publishDeviceCommand = (dongleId, command) => new Promise((resolve, reject) => {
-  if (!mqttClient || !mqttClient.connected) {
-    reject(new Error("MQTT is not connected."));
-    return;
-  }
-  const topic = `device_remo/${dongleId}/commands`;
-  mqttClient.publish(topic, JSON.stringify(command), { qos: 1 }, (err) => {
-    if (err) reject(err);
-    else resolve();
+module.exports.publishDeviceCommand = (dongleId, command) =>
+  new Promise((resolve, reject) => {
+    if (!mqttClient || !mqttClient.connected) {
+      reject(new Error("MQTT is not connected."));
+      return;
+    }
+    const topic = `device_remo/${dongleId}/commands`;
+    mqttClient.publish(topic, JSON.stringify(command), { qos: 1 }, (err) => {
+      if (err) reject(err);
+      else resolve();
+    });
   });
-});

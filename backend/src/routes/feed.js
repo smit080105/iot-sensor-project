@@ -1,5 +1,6 @@
 const express = require("express");
 const pool = require("../db");
+const logger = require("../logger");
 
 const router = express.Router();
 
@@ -11,7 +12,7 @@ router.get("/", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[feed] Failed to query device_feed:", err.message);
+    logger.error("[feed] Failed to query device_feed:", err.message);
     res.status(500).json({ error: "Could not read device feed" });
   }
 });
@@ -28,7 +29,7 @@ router.get("/:dongleId", async (req, res) => {
     }
     res.json(result.rows[0]);
   } catch (err) {
-    console.error("[feed] Failed to query device_feed:", err.message);
+    logger.error("[feed] Failed to query device_feed:", err.message);
     res.status(500).json({ error: "Could not read device feed" });
   }
 });

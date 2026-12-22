@@ -3,6 +3,8 @@ const pool = require("../db");
 const { broadcast } = require("../ws");
 const { logAuditEvent, getClientIp } = require("../auditLogger");
 const { requireOperator } = require("../middleware/auth");
+const logger = require("../logger");
+const { validate, schemas } = require("../validation");
 
 const router = express.Router();
 
@@ -44,7 +46,7 @@ router.get("/history", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[alerts] Failed to fetch device alert history:", err.message);
+    logger.error("[alerts] Failed to fetch device alert history:", err.message);
     res.status(500).json({ error: "Could not fetch device activity" });
   }
 });
@@ -85,7 +87,7 @@ router.get("/", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[alerts] Failed to fetch alerts:", err.message);
+    logger.error("[alerts] Failed to fetch alerts:", err.message);
     res.status(500).json({ error: "Could not fetch alert history" });
   }
 });
@@ -113,7 +115,7 @@ router.get("/summary", async (req, res) => {
       acknowledged: Number(row.acknowledged || 0),
     });
   } catch (err) {
-    console.error("[alerts] Failed to fetch alert summary:", err.message);
+    logger.error("[alerts] Failed to fetch alert summary:", err.message);
     res.status(500).json({ error: "Could not fetch alert summary" });
   }
 });
@@ -122,76 +124,86 @@ router.get("/summary", async (req, res) => {
  * POST /api/alerts/:id/acknowledge
  * Mark an active alert as acknowledged by an operator
  */
-router.post("/:id/acknowledge", requireOperator, async (req, res) => {
-  const { id } = req.params;
-  try {
-    const result = await pool.query(
-      `UPDATE alerts
+router.post(
+  "/:id/acknowledge",
+  requireOperator,
+  validate(schemas.idParam, "params", "Alert id must be a positive integer."),
+  async (req, res) => {
+    const { id } = req.params;
+    try {
+      const result = await pool.query(
+        `UPDATE alerts
        SET status = 'ACKNOWLEDGED'
        WHERE id = $1 AND status = 'ACTIVE'
        RETURNING id, dongle_id, mac_address, alert_type, severity, message, status, created_at`,
-      [id]
-    );
+        [id]
+      );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: "Alert not found or already acknowledged/resolved." });
+      if (result.rows.length === 0) {
+        return res.status(404).json({ error: "Alert not found or already acknowledged/resolved." });
+      }
+
+      const updated = result.rows[0];
+      logger.info(`[alerts] Alert #${id} acknowledged by operator`);
+      logAuditEvent({
+        userId: req.user?.id || null,
+        username: req.user?.username || "operator",
+        action: "ALERT_ACKNOWLEDGED",
+        resourceType: "ALERT",
+        resourceId: String(id),
+        ipAddress: getClientIp(req),
+        details: { dongle_id: updated.dongle_id, alert_type: updated.alert_type, severity: updated.severity },
+      });
+      broadcast({ type: "alert-acknowledged", data: updated });
+      res.json({ message: "Alert acknowledged.", alert: updated });
+    } catch (err) {
+      logger.error(`[alerts] Failed to acknowledge alert #${id}:`, err.message);
+      res.status(500).json({ error: "Internal server error." });
     }
-
-    const updated = result.rows[0];
-    console.log(`[alerts] Alert #${id} acknowledged by operator`);
-    logAuditEvent({
-      userId: req.user?.id || null,
-      username: req.user?.username || "operator",
-      action: "ALERT_ACKNOWLEDGED",
-      resourceType: "ALERT",
-      resourceId: String(id),
-      ipAddress: getClientIp(req),
-      details: { dongle_id: updated.dongle_id, alert_type: updated.alert_type, severity: updated.severity },
-    });
-    broadcast({ type: "alert-acknowledged", data: updated });
-    res.json({ message: "Alert acknowledged.", alert: updated });
-  } catch (err) {
-    console.error(`[alerts] Failed to acknowledge alert #${id}:`, err.message);
-    res.status(500).json({ error: "Internal server error." });
   }
-});
+);
 
 /**
  * POST /api/alerts/:id/resolve
  * Manually resolve an alert
  */
-router.post("/:id/resolve", requireOperator, async (req, res) => {
-  const { id } = req.params;
-  try {
-    const result = await pool.query(
-      `UPDATE alerts
+router.post(
+  "/:id/resolve",
+  requireOperator,
+  validate(schemas.idParam, "params", "Alert id must be a positive integer."),
+  async (req, res) => {
+    const { id } = req.params;
+    try {
+      const result = await pool.query(
+        `UPDATE alerts
        SET status = 'RESOLVED', resolved_at = now()
        WHERE id = $1 AND status != 'RESOLVED'
        RETURNING id, dongle_id, mac_address, alert_type, severity, message, status, resolved_at`,
-      [id]
-    );
+        [id]
+      );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: "Alert not found or already resolved." });
+      if (result.rows.length === 0) {
+        return res.status(404).json({ error: "Alert not found or already resolved." });
+      }
+
+      const updated = result.rows[0];
+      logger.info(`[alerts] Alert #${id} manually resolved by operator`);
+      logAuditEvent({
+        userId: req.user?.id || null,
+        username: req.user?.username || "operator",
+        action: "ALERT_RESOLVED",
+        resourceType: "ALERT",
+        resourceId: String(id),
+        ipAddress: getClientIp(req),
+        details: { dongle_id: updated.dongle_id, alert_type: updated.alert_type, severity: updated.severity },
+      });
+      broadcast({ type: "alert-resolved", data: updated });
+      res.json({ message: "Alert resolved.", alert: updated });
+    } catch (err) {
+      logger.error(`[alerts] Failed to resolve alert #${id}:`, err.message);
+      res.status(500).json({ error: "Internal server error." });
     }
-
-    const updated = result.rows[0];
-    console.log(`[alerts] Alert #${id} manually resolved by operator`);
-    logAuditEvent({
-      userId: req.user?.id || null,
-      username: req.user?.username || "operator",
-      action: "ALERT_RESOLVED",
-      resourceType: "ALERT",
-      resourceId: String(id),
-      ipAddress: getClientIp(req),
-      details: { dongle_id: updated.dongle_id, alert_type: updated.alert_type, severity: updated.severity },
-    });
-    broadcast({ type: "alert-resolved", data: updated });
-    res.json({ message: "Alert resolved.", alert: updated });
-  } catch (err) {
-    console.error(`[alerts] Failed to resolve alert #${id}:`, err.message);
-    res.status(500).json({ error: "Internal server error." });
   }
-});
+);
 
 module.exports = router;

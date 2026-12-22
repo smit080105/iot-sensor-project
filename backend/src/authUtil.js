@@ -1,6 +1,7 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const pool = require("./db");
+const logger = require("./logger");
 
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || Buffer.byteLength(JWT_SECRET) < 32) {
@@ -68,24 +69,29 @@ async function initUsersTable() {
     const adminUsername = process.env.INITIAL_ADMIN_USERNAME;
     const adminEmail = process.env.INITIAL_ADMIN_EMAIL;
     const adminPassword = process.env.INITIAL_ADMIN_PASSWORD;
-    const adminCheck = adminUsername && adminEmail
-      ? await pool.query("SELECT id FROM users WHERE username = $1 OR email = $2", [adminUsername, adminEmail])
-      : await pool.query("SELECT id FROM users WHERE role = 'admin'");
+    const adminCheck =
+      adminUsername && adminEmail
+        ? await pool.query("SELECT id FROM users WHERE username = $1 OR email = $2", [adminUsername, adminEmail])
+        : await pool.query("SELECT id FROM users WHERE role = 'admin'");
     if (adminCheck.rows.length === 0 && adminUsername && adminEmail && adminPassword) {
       const adminHash = await hashPassword(adminPassword);
-      await pool.query(
-        "INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, $3, $4)",
-        [adminUsername, adminEmail, adminHash, "admin"]
-      );
-      console.log(`[auth] Seeded initial administrator account: ${adminEmail}`);
+      await pool.query("INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, $3, $4)", [
+        adminUsername,
+        adminEmail,
+        adminHash,
+        "admin",
+      ]);
+      logger.info(`[auth] Seeded initial administrator account: ${adminEmail}`);
     } else if (adminCheck.rows.length === 0) {
-      console.warn("[auth] No administrator exists. Set INITIAL_ADMIN_USERNAME, INITIAL_ADMIN_EMAIL, and INITIAL_ADMIN_PASSWORD to seed one.");
+      logger.warn(
+        "[auth] No administrator exists. Set INITIAL_ADMIN_USERNAME, INITIAL_ADMIN_EMAIL, and INITIAL_ADMIN_PASSWORD to seed one."
+      );
     }
 
     // Viewer accounts should be created through the managed user process,
     // rather than by shipping a shared default credential.
   } catch (err) {
-    console.error("[auth] Failed to initialize users table:", err.message);
+    logger.error("[auth] Failed to initialize users table:", err.message);
   }
 }
 

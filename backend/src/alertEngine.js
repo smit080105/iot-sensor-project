@@ -2,6 +2,7 @@ const pool = require("./db");
 const { broadcast } = require("./ws");
 const { recordDeviceStatusEvent } = require("./statusHistory");
 const { notifyAlert } = require("./notificationService");
+const logger = require("./logger");
 
 // Create alerts table if not exists
 async function initAlertsTable() {
@@ -24,9 +25,9 @@ async function initAlertsTable() {
       CREATE INDEX IF NOT EXISTS idx_alerts_dongle_id ON alerts (dongle_id);
       CREATE INDEX IF NOT EXISTS idx_alerts_created_at ON alerts (created_at DESC);
     `);
-    console.log("[alerts] Alerts table initialized successfully");
+    logger.info("[alerts] Alerts table initialized successfully");
   } catch (err) {
-    console.error("[alerts] Failed to initialize alerts table:", err.message);
+    logger.error("[alerts] Failed to initialize alerts table:", err.message);
   }
 }
 
@@ -44,7 +45,7 @@ async function getActiveAlert(dongleId, alertType) {
     );
     return res.rows[0] || null;
   } catch (err) {
-    console.error(`[alerts] Error checking active alert for ${dongleId}:`, err.message);
+    logger.error(`[alerts] Error checking active alert for ${dongleId}:`, err.message);
     return null;
   }
 }
@@ -79,19 +80,19 @@ async function triggerAlert({ dongleId, mac, alertType, severity, message, value
           recordedAt: alert.created_at,
         });
       } catch (historyErr) {
-        console.error("[alerts] Failed to store offline status event:", historyErr.message);
+        logger.error("[alerts] Failed to store offline status event:", historyErr.message);
       }
     }
-    console.warn(`[alerts] Triggered ${severity} alert on ${dongleId}: ${message}`);
+    logger.warn(`[alerts] Triggered ${severity} alert on ${dongleId}: ${message}`);
 
     // Broadcast to connected web dashboards instantly
     broadcast({ type: "new-alert", data: alert });
     notifyAlert(alert).catch((err) => {
-      console.error(`[notifications] Failed to deliver alert ${alert.id}:`, err.message);
+      logger.error(`[notifications] Failed to deliver alert ${alert.id}:`, err.message);
     });
     return alert;
   } catch (err) {
-    console.error(`[alerts] Failed to insert alert for ${dongleId}:`, err.message);
+    logger.error(`[alerts] Failed to insert alert for ${dongleId}:`, err.message);
     return null;
   }
 }
@@ -122,15 +123,15 @@ async function resolveAlert(dongleId, alertType) {
             recordedAt: resolvedAlert.resolved_at,
           });
         } catch (historyErr) {
-          console.error("[alerts] Failed to store recovery status event:", historyErr.message);
+          logger.error("[alerts] Failed to store recovery status event:", historyErr.message);
         }
       }
-      console.log(`[alerts] Auto-resolved ${alertType} for ${dongleId}`);
+      logger.info(`[alerts] Auto-resolved ${alertType} for ${dongleId}`);
       broadcast({ type: "alert-resolved", data: resolvedAlert });
       return resolvedAlert;
     }
   } catch (err) {
-    console.error(`[alerts] Failed to resolve alert for ${dongleId}:`, err.message);
+    logger.error(`[alerts] Failed to resolve alert for ${dongleId}:`, err.message);
   }
   return null;
 }
@@ -140,10 +141,46 @@ async function resolveAlert(dongleId, alertType) {
  */
 async function evaluateReadingAlerts(dongleId, mac, readings) {
   const defaultRules = [
-    { metric_type: "temperature", alert_type: "HIGH_TEMPERATURE", direction: "high", warning_threshold: 30, critical_threshold: 35, clear_threshold: 28, unit: "C", enabled: true },
-    { metric_type: "voltage", alert_type: "VOLTAGE_SURGE", direction: "high", warning_threshold: null, critical_threshold: 250, clear_threshold: 245, unit: "V", enabled: true },
-    { metric_type: "voltage", alert_type: "VOLTAGE_SAG", direction: "low", warning_threshold: 190, critical_threshold: null, clear_threshold: 200, unit: "V", enabled: true },
-    { metric_type: "current", alert_type: "OVERCURRENT", direction: "high", warning_threshold: 10, critical_threshold: 15, clear_threshold: 8, unit: "A", enabled: true },
+    {
+      metric_type: "temperature",
+      alert_type: "HIGH_TEMPERATURE",
+      direction: "high",
+      warning_threshold: 30,
+      critical_threshold: 35,
+      clear_threshold: 28,
+      unit: "C",
+      enabled: true,
+    },
+    {
+      metric_type: "voltage",
+      alert_type: "VOLTAGE_SURGE",
+      direction: "high",
+      warning_threshold: null,
+      critical_threshold: 250,
+      clear_threshold: 245,
+      unit: "V",
+      enabled: true,
+    },
+    {
+      metric_type: "voltage",
+      alert_type: "VOLTAGE_SAG",
+      direction: "low",
+      warning_threshold: 190,
+      critical_threshold: null,
+      clear_threshold: 200,
+      unit: "V",
+      enabled: true,
+    },
+    {
+      metric_type: "current",
+      alert_type: "OVERCURRENT",
+      direction: "high",
+      warning_threshold: 10,
+      critical_threshold: 15,
+      clear_threshold: 8,
+      unit: "A",
+      enabled: true,
+    },
   ];
   let rules = defaultRules;
   try {
@@ -168,7 +205,7 @@ async function evaluateReadingAlerts(dongleId, mac, readings) {
       rules = [...byKey.values()];
     }
   } catch (err) {
-    console.error("[alerts] Could not load configured alert rules; applying built-in safety thresholds:", err.message);
+    logger.error("[alerts] Could not load configured alert rules; applying built-in safety thresholds:", err.message);
   }
 
   for (const r of readings) {
@@ -182,10 +219,10 @@ async function evaluateReadingAlerts(dongleId, mac, readings) {
         continue;
       }
       const isHigh = rule.direction === "high";
-      const crossedCritical = rule.critical_threshold !== null &&
-        (isHigh ? val >= rule.critical_threshold : val <= rule.critical_threshold);
-      const crossedWarning = rule.warning_threshold !== null &&
-        (isHigh ? val >= rule.warning_threshold : val <= rule.warning_threshold);
+      const crossedCritical =
+        rule.critical_threshold !== null && (isHigh ? val >= rule.critical_threshold : val <= rule.critical_threshold);
+      const crossedWarning =
+        rule.warning_threshold !== null && (isHigh ? val >= rule.warning_threshold : val <= rule.warning_threshold);
       const isClear = isHigh ? val <= rule.clear_threshold : val >= rule.clear_threshold;
 
       if (crossedCritical || crossedWarning) {
@@ -257,7 +294,7 @@ async function checkInactivityWatchdog() {
       }
     }
   } catch (err) {
-    console.error("[alerts] Inactivity watchdog error:", err.message);
+    logger.error("[alerts] Inactivity watchdog error:", err.message);
   }
 }
 
@@ -265,7 +302,7 @@ async function checkInactivityWatchdog() {
  * Start periodic watchdog monitor (runs every 30 seconds)
  */
 function startWatchdogMonitor(intervalMs = 30000) {
-  console.log("[alerts] Starting watchdog inactivity monitor (every 30s)...");
+  logger.info("[alerts] Starting watchdog inactivity monitor (every 30s)...");
   // Initial check after 10s
   setTimeout(checkInactivityWatchdog, 10000);
   return setInterval(checkInactivityWatchdog, intervalMs);

@@ -5,6 +5,7 @@ const { syncDevicesFromCsvText } = require("../csvSync");
 const { uploadLimiter } = require("../middleware/rateLimit");
 const { requireAdmin } = require("../middleware/auth");
 const { logAuditEvent, getClientIp } = require("../auditLogger");
+const logger = require("../logger");
 
 const router = express.Router();
 
@@ -35,7 +36,7 @@ router.get("/", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[devices] Failed to fetch devices:", err.message);
+    logger.error("[devices] Failed to fetch devices:", err.message);
     res.status(500).json({ error: "Could not read device registry" });
   }
 });
@@ -77,7 +78,7 @@ router.post("/upload", requireAdmin, uploadLimiter, upload.single("file"), async
       total_registered: summary.total,
     });
   } catch (err) {
-    console.error("[devices] CSV upload failed:", err.message);
+    logger.error("[devices] CSV upload failed:", err.message);
     res.status(400).json({ error: `Could not process CSV: ${err.message}` });
   }
 });
@@ -105,7 +106,7 @@ router.get("/:mac", async (req, res) => {
     }
     res.json(result.rows[0]);
   } catch (err) {
-    console.error("[devices] Failed to fetch device:", err.message);
+    logger.error("[devices] Failed to fetch device:", err.message);
     res.status(500).json({ error: "Could not read device" });
   }
 });

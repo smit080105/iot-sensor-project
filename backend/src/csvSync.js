@@ -1,5 +1,6 @@
 const { parse } = require("csv-parse/sync");
 const pool = require("./db");
+const logger = require("./logger");
 
 /**
  * Sync the `devices` table to exactly match a CSV's content. The CSV is
@@ -88,7 +89,7 @@ async function syncDevicesFromCsvText(csvText) {
     total: accepted.size,
   };
 
-  console.log(
+  logger.info(
     `[csv-sync] ${summary.added.length} added, ${summary.removed.length} removed, ` +
       `${summary.rejected.length} rejected (missing mac_address/dongle_id), ${summary.total} device(s) now registered.`
   );

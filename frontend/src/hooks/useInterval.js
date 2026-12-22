@@ -12,7 +12,7 @@ export function useInterval(callback, delayMs) {
 
   useEffect(() => {
     if (delayMs === null || delayMs === undefined) return;
-    
+
     // Initial call
     savedCallback.current();
 

@@ -1,5 +1,6 @@
 const express = require("express");
 const pool = require("../db");
+const logger = require("../logger");
 
 const router = express.Router();
 
@@ -11,17 +12,19 @@ function isValidDate(value) {
 
 function csvCell(value) {
   const text = String(value ?? "");
-  const protectedText = typeof value === "string" && /^[=+\-@]/.test(text.trim())
-    ? `'${text}`
-    : text;
+  const protectedText = typeof value === "string" && /^[=+\-@]/.test(text.trim()) ? `'${text}` : text;
   const safe = protectedText.replace(/"/g, '""');
   return `"${safe}"`;
 }
 
 function getDateRange(req, res) {
   const { start, end, mac_address: macAddress } = req.query;
-  if (!isValidDate(start) || !isValidDate(end) || start > end ||
-      (new Date(`${end}T00:00:00Z`) - new Date(`${start}T00:00:00Z`)) / 86400000 > 365) {
+  if (
+    !isValidDate(start) ||
+    !isValidDate(end) ||
+    start > end ||
+    (new Date(`${end}T00:00:00Z`) - new Date(`${start}T00:00:00Z`)) / 86400000 > 365
+  ) {
     res.status(400).json({ error: "Provide a valid inclusive date range of no more than 366 days." });
     return null;
   }
@@ -45,7 +48,7 @@ router.get("/daily", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[reports] Failed to generate daily report:", err.message);
+    logger.error("[reports] Failed to generate daily report:", err.message);
     res.status(500).json({ error: "Could not generate telemetry report." });
   }
 });
@@ -75,7 +78,7 @@ router.get("/export.csv", async (req, res) => {
     });
     res.send(lines.join("\r\n"));
   } catch (err) {
-    console.error("[reports] Failed to export telemetry:", err.message);
+    logger.error("[reports] Failed to export telemetry:", err.message);
     res.status(500).json({ error: "Could not export telemetry report." });
   }
 });

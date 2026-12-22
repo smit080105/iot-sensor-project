@@ -28,3 +28,7 @@ npm-debug.log*
 certs/**/*.key
 certs/*.key
 certs/*.srl
+
+# test coverage
+coverage/
+**/coverage/

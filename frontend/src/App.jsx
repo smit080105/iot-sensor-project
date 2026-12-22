@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { Suspense, lazy, useEffect, useState, useCallback, useRef } from "react";
 import TelemetryChart from "./TelemetryChart";
 import Login from "./Login";
 import Sidebar from "./components/Sidebar";
@@ -9,45 +9,27 @@ import EnergyMetricsPanel from "./components/EnergyMetricsPanel";
 import DeviceHeartbeatPanel from "./components/DeviceHeartbeatPanel";
 import DeviceActivityTimeline from "./components/DeviceActivityTimeline";
 import LiveFeedPanel from "./components/LiveFeedPanel";
-import AdminPanel from "./components/AdminPanel";
 import AlertsDrawer from "./components/AlertsDrawer";
 import DeviceControlPanel from "./components/DeviceControlPanel";
 import { useIoTWebSocket } from "./hooks/useIoTWebSocket";
 import { useInterval } from "./hooks/useInterval";
+import { useSession } from "./hooks/useSession";
+import { apiFetch } from "./api";
+import { rangeDates } from "./utils/dateRange";
 
-const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:4000";
-function localDateInputValue(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function rangeDates(range, now = new Date()) {
-  const end = localDateInputValue(now);
-  const startDate = new Date(now);
-  startDate.setHours(0, 0, 0, 0);
-  startDate.setDate(startDate.getDate() - (range === "Last 7 days" ? 6 : range === "Last 30 days" ? 29 : 0));
-  return { start: localDateInputValue(startDate), end };
-}
+// The admin console is only used by administrators, so it is code-split
+// out of the main bundle and loaded on first visit.
+const AdminPanel = lazy(() => import("./components/AdminPanel"));
 
 export default function App() {
-  // Authentication & session state
-  const [authToken, setAuthToken] = useState(() => localStorage.getItem("remonet_token") || null);
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem("remonet_user");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  // Authentication & session state (httpOnly cookie; nothing in localStorage)
+  const { user: currentUser, status: sessionStatus, login: handleLogin, logout } = useSession();
+  const isAuthenticated = sessionStatus === "authenticated";
 
   // Device registry & UI navigation
   const [devices, setDevices] = useState([]);
   const [devicesErr, setDevicesErr] = useState(null);
   const [selectedDevice, setSelectedDevice] = useState(null);
-  const hasInitializedDeviceSelection = useRef(false);
   const [devicesExpanded, setDevicesExpanded] = useState(true);
   const [viewMode, setViewMode] = useState("dashboard"); // 'dashboard' | 'admin'
 
@@ -89,7 +71,6 @@ export default function App() {
     wsStatus,
     connErr,
     setConnErr,
-    feed,
     setFeed,
     latest,
     setLatest,
@@ -100,44 +81,23 @@ export default function App() {
     deviceFeeds,
     setDeviceFeeds,
     tempHistory,
-    setTempHistory,
     humHistory,
-    setHumHistory,
     alerts,
     setAlerts,
     alertSummary,
     setAlertSummary,
-  } = useIoTWebSocket({ apiBase: API_BASE, authToken });
-
-  const getAuthHeaders = useCallback(() => {
-    const headers = {};
-    if (authToken) headers["Authorization"] = `Bearer ${authToken}`;
-    return headers;
-  }, [authToken]);
-
-  const handleLogin = useCallback((token, user) => {
-    setAuthToken(token);
-    setCurrentUser(user);
-    localStorage.setItem("remonet_token", token);
-    localStorage.setItem("remonet_user", JSON.stringify(user));
-  }, []);
+  } = useIoTWebSocket({ enabled: isAuthenticated });
 
   const handleLogout = useCallback(() => {
-    setAuthToken(null);
-    setCurrentUser(null);
-    localStorage.removeItem("remonet_token");
-    localStorage.removeItem("remonet_user");
     setViewMode("dashboard");
-  }, []);
+    logout();
+  }, [logout]);
 
   const loadDevices = useCallback(() => {
-    if (!authToken) return;
-    fetch(`${API_BASE}/api/devices`, { headers: getAuthHeaders() })
+    if (!isAuthenticated) return;
+    apiFetch("/api/devices")
       .then((r) => {
-        if (r.status === 401) {
-          handleLogout();
-          throw new Error("Session expired");
-        }
+        if (r.status === 401) throw new Error("Session expired");
         return r.json();
       })
       .then((data) => {
@@ -147,33 +107,27 @@ export default function App() {
         }
       })
       .catch((e) => setDevicesErr(e.message));
-  }, [authToken, getAuthHeaders, handleLogout]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     loadDevices();
   }, [loadDevices]);
 
-  // Select a default device once, without overriding later navigation to Home.
+  // Set default selected device on load
   useEffect(() => {
-    if (devices.length > 0 && !hasInitializedDeviceSelection.current) {
+    if (devices.length > 0 && !selectedDevice) {
       setSelectedDevice(devices[0]);
-      hasInitializedDeviceSelection.current = true;
     }
-  }, [devices]);
+  }, [devices, selectedDevice]);
 
   const loadAuditLogs = useCallback(() => {
-    if (!authToken || currentUser?.role !== "admin") return;
+    if (!isAuthenticated || currentUser?.role !== "admin") return;
     setAuditLoading(true);
-    const query = auditFilterAction
-      ? `?action=${encodeURIComponent(auditFilterAction)}&limit=100`
-      : `?limit=100`;
+    const query = auditFilterAction ? `?action=${encodeURIComponent(auditFilterAction)}&limit=100` : `?limit=100`;
 
     Promise.all([
-      fetch(`${API_BASE}/api/audit${query}`, { headers: getAuthHeaders() }).then((r) => {
-        if (r.status === 401) handleLogout();
-        return r.json();
-      }),
-      fetch(`${API_BASE}/api/audit/summary`, { headers: getAuthHeaders() }).then((r) => r.json()),
+      apiFetch(`/api/audit${query}`).then((r) => r.json()),
+      apiFetch("/api/audit/summary").then((r) => r.json()),
     ])
       .then(([logs, summary]) => {
         if (Array.isArray(logs)) setAuditLogs(logs);
@@ -181,7 +135,7 @@ export default function App() {
       })
       .catch((e) => console.warn("Failed to load audit records:", e))
       .finally(() => setAuditLoading(false));
-  }, [authToken, currentUser, auditFilterAction, getAuthHeaders, handleLogout]);
+  }, [isAuthenticated, currentUser, auditFilterAction]);
 
   useEffect(() => {
     if (viewMode === "admin" && currentUser?.role === "admin") {
@@ -190,19 +144,16 @@ export default function App() {
   }, [viewMode, currentUser, loadAuditLogs]);
 
   const pollSensors = useCallback(() => {
-    if (!authToken) return;
-    const h = getAuthHeaders();
+    if (!isAuthenticated) return;
+    const getJson = (path) => apiFetch(path).then((r) => r.json());
     Promise.all([
-      fetch(`${API_BASE}/api/sensors/latest`, { headers: h }).then((r) => {
-        if (r.status === 401) handleLogout();
-        return r.json();
-      }),
-      fetch(`${API_BASE}/api/sensors?limit=25`, { headers: h }).then((r) => r.json()),
-      fetch(`${API_BASE}/api/debug/reg-log`, { headers: h }).then((r) => r.json()),
-      fetch(`${API_BASE}/api/status`, { headers: h }).then((r) => r.json()),
-      fetch(`${API_BASE}/api/feed`, { headers: h }).then((r) => r.json()),
-      fetch(`${API_BASE}/api/alerts?status=${alertFilter === "ALL" ? "" : "ACTIVE"}`, { headers: h }).then((r) => r.json()),
-      fetch(`${API_BASE}/api/alerts/summary`, { headers: h }).then((r) => r.json()),
+      getJson("/api/sensors/latest"),
+      getJson("/api/sensors?limit=25"),
+      getJson("/api/debug/reg-log"),
+      getJson("/api/status"),
+      getJson("/api/feed"),
+      getJson(`/api/alerts?status=${alertFilter === "ALL" ? "" : "ACTIVE"}`),
+      getJson("/api/alerts/summary"),
     ])
       .then(([latestRows, feedRows, regLogRows, statusRows, deviceFeedRows, alertsData, summaryData]) => {
         setLatest(Array.isArray(latestRows) ? latestRows : []);
@@ -223,10 +174,21 @@ export default function App() {
         setConnErr(null);
       })
       .catch((e) => setConnErr(e.message));
-  }, [authToken, alertFilter, getAuthHeaders, handleLogout, setLatest, setFeed, setTempHistory, setHumHistory, setRegLog, setDeviceStatuses, setDeviceFeeds, setAlerts, setAlertSummary, setConnErr]);
+  }, [
+    isAuthenticated,
+    alertFilter,
+    setLatest,
+    setFeed,
+    setRegLog,
+    setDeviceStatuses,
+    setDeviceFeeds,
+    setAlerts,
+    setAlertSummary,
+    setConnErr,
+  ]);
 
   const loadChartHistory = useCallback(async () => {
-    if (!authToken || !selectedDevice?.mac_address) return;
+    if (!isAuthenticated || !selectedDevice?.mac_address) return;
     const requestId = ++historyRequestId.current;
     if (!startDate || !endDate || startDate > endDate) {
       setHistoryError("Choose a valid date range. The start date must not be after the end date.");
@@ -236,8 +198,13 @@ export default function App() {
     setHistoryLoading(true);
     setHistoryError(null);
     try {
-      const query = new URLSearchParams({ start: startDate, end: endDate, mac_address: selectedDevice.mac_address, range: quickRange });
-      const response = await fetch(`${API_BASE}/api/sensors/history?${query}`, { headers: getAuthHeaders() });
+      const query = new URLSearchParams({
+        start: startDate,
+        end: endDate,
+        mac_address: selectedDevice.mac_address,
+        range: quickRange,
+      });
+      const response = await apiFetch(`/api/sensors/history?${query}`);
       const rows = await response.json();
       if (!response.ok) throw new Error(rows.error || `Could not load history (${response.status})`);
       if (requestId !== historyRequestId.current) return;
@@ -252,14 +219,14 @@ export default function App() {
     } finally {
       if (requestId === historyRequestId.current) setHistoryLoading(false);
     }
-  }, [authToken, selectedDevice, startDate, endDate, quickRange, getAuthHeaders]);
+  }, [isAuthenticated, selectedDevice, startDate, endDate, quickRange]);
 
   useEffect(() => {
     if (selectedDevice) loadChartHistory();
   }, [selectedDevice, loadChartHistory]);
 
   const loadDeviceActivity = useCallback(async () => {
-    if (!authToken || !selectedDevice?.dongle_id) return;
+    if (!isAuthenticated || !selectedDevice?.dongle_id) return;
     const requestId = ++activityRequestId.current;
     if (!startDate || !endDate || startDate > endDate) {
       setActivityError("Choose a valid date range.");
@@ -275,14 +242,14 @@ export default function App() {
         end: endDate,
         range: quickRange,
       });
-      const headers = getAuthHeaders();
       const [alertsResponse, statusResponse] = await Promise.all([
-        fetch(`${API_BASE}/api/alerts/history?${query}`, { headers }),
-        fetch(`${API_BASE}/api/status/${encodeURIComponent(selectedDevice.dongle_id)}/history?${query}`, { headers }),
+        apiFetch(`/api/alerts/history?${query}`),
+        apiFetch(`/api/status/${encodeURIComponent(selectedDevice.dongle_id)}/history?${query}`),
       ]);
       const [alertsRows, statusRows] = await Promise.all([alertsResponse.json(), statusResponse.json()]);
       if (!alertsResponse.ok) throw new Error(alertsRows.error || `Could not load alerts (${alertsResponse.status})`);
-      if (!statusResponse.ok) throw new Error(statusRows.error || `Could not load status history (${statusResponse.status})`);
+      if (!statusResponse.ok)
+        throw new Error(statusRows.error || `Could not load status history (${statusResponse.status})`);
       if (requestId === activityRequestId.current) {
         setActivityAlerts(Array.isArray(alertsRows) ? alertsRows : []);
         setActivityStatusEvents(Array.isArray(statusRows) ? statusRows : []);
@@ -295,7 +262,7 @@ export default function App() {
     } finally {
       if (requestId === activityRequestId.current) setActivityLoading(false);
     }
-  }, [authToken, selectedDevice, startDate, endDate, quickRange, getAuthHeaders]);
+  }, [isAuthenticated, selectedDevice, startDate, endDate, quickRange]);
 
   const exportTelemetryReport = useCallback(async () => {
     if (!selectedDevice?.mac_address) return;
@@ -306,9 +273,7 @@ export default function App() {
         end: endDate,
         mac_address: selectedDevice.mac_address,
       });
-      const response = await fetch(`${API_BASE}/api/reports/export.csv?${query}`, {
-        headers: getAuthHeaders(),
-      });
+      const response = await apiFetch(`/api/reports/export.csv?${query}`);
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.error || `Report export failed (${response.status}).`);
@@ -323,7 +288,7 @@ export default function App() {
     } catch (error) {
       setExportError(error.message || "Could not export telemetry.");
     }
-  }, [selectedDevice, startDate, endDate, getAuthHeaders]);
+  }, [selectedDevice, startDate, endDate]);
 
   useEffect(() => {
     if (selectedDevice) loadDeviceActivity();
@@ -343,9 +308,8 @@ export default function App() {
       const formData = new FormData();
       formData.append("file", csvFile);
 
-      const res = await fetch(`${API_BASE}/api/devices/upload`, {
+      const res = await apiFetch("/api/devices/upload", {
         method: "POST",
-        headers: getAuthHeaders(),
         body: formData,
       });
       const data = await res.json();
@@ -367,10 +331,7 @@ export default function App() {
 
   const acknowledgeAlert = async (id) => {
     try {
-      await fetch(`${API_BASE}/api/alerts/${id}/acknowledge`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-      });
+      await apiFetch(`/api/alerts/${id}/acknowledge`, { method: "POST" });
       pollSensors();
       if (currentUser?.role === "admin") loadAuditLogs();
     } catch (err) {
@@ -380,10 +341,7 @@ export default function App() {
 
   const resolveAlert = async (id) => {
     try {
-      await fetch(`${API_BASE}/api/alerts/${id}/resolve`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-      });
+      await apiFetch(`/api/alerts/${id}/resolve`, { method: "POST" });
       pollSensors();
       if (currentUser?.role === "admin") loadAuditLogs();
     } catch (err) {
@@ -391,28 +349,39 @@ export default function App() {
     }
   };
 
-  if (!authToken) {
-    return <Login apiBase={API_BASE} onLogin={handleLogin} />;
+  const selectedDeviceStatus = selectedDevice ? deviceStatuses[selectedDevice.dongle_id] : null;
+
+  // Keep the device's firmware version in sync with what its heartbeat reports.
+  // (Must run before the early returns below: hooks cannot be conditional.)
+  useEffect(() => {
+    const firmwareVersion = selectedDeviceStatus?.firmware_version;
+    if (!selectedDevice || !firmwareVersion || selectedDevice.firmware_version === firmwareVersion) return;
+    setSelectedDevice((current) =>
+      current?.dongle_id === selectedDevice.dongle_id ? { ...current, firmware_version: firmwareVersion } : current
+    );
+    setDevices((current) =>
+      current.map((device) =>
+        device.dongle_id === selectedDevice.dongle_id ? { ...device, firmware_version: firmwareVersion } : device
+      )
+    );
+  }, [selectedDevice, selectedDeviceStatus?.firmware_version]);
+
+  if (sessionStatus === "checking") {
+    return (
+      <div className="login-overlay" role="status" aria-live="polite">
+        <p className="login-subtitle">Restoring your session…</p>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Login onLogin={handleLogin} />;
   }
 
   const linkDown = connErr || wsStatus === "disconnected";
   const activeMac = selectedDevice?.mac_address || "";
   const deviceReadings = latest.filter((s) => s.mac_address === activeMac);
-  const selectedDeviceStatus = selectedDevice ? deviceStatuses[selectedDevice.dongle_id] : null;
   const selectedDeviceFeed = selectedDevice ? deviceFeeds[selectedDevice.dongle_id] : null;
-
-  useEffect(() => {
-    const firmwareVersion = selectedDeviceStatus?.firmware_version;
-    if (!selectedDevice || !firmwareVersion || selectedDevice.firmware_version === firmwareVersion) return;
-    setSelectedDevice((current) => current?.dongle_id === selectedDevice.dongle_id
-      ? { ...current, firmware_version: firmwareVersion }
-      : current);
-    setDevices((current) => current.map((device) =>
-      device.dongle_id === selectedDevice.dongle_id
-        ? { ...device, firmware_version: firmwareVersion }
-        : device
-    ));
-  }, [selectedDevice, selectedDeviceStatus?.firmware_version]);
 
   const selectedDeviceLastActive = deviceReadings.length
     ? new Date(Math.max(...deviceReadings.map((r) => new Date(r.received_at).getTime()))).toISOString()
@@ -457,9 +426,15 @@ export default function App() {
                 setEndDate(dates.end);
               }}
               startDate={startDate}
-              setStartDate={(date) => { setStartDate(date); setQuickRange("Custom range"); }}
+              setStartDate={(date) => {
+                setStartDate(date);
+                setQuickRange("Custom range");
+              }}
               endDate={endDate}
-              setEndDate={(date) => { setEndDate(date); setQuickRange("Custom range"); }}
+              setEndDate={(date) => {
+                setEndDate(date);
+                setQuickRange("Custom range");
+              }}
               onLoadData={() => {
                 loadChartHistory();
                 loadDeviceActivity();
@@ -481,12 +456,7 @@ export default function App() {
                   />
 
                   {currentUser?.role !== "viewer" && (
-                    <DeviceControlPanel
-                      device={selectedDevice}
-                      currentUser={currentUser}
-                      apiBase={API_BASE}
-                      getAuthHeaders={getAuthHeaders}
-                    />
+                    <DeviceControlPanel device={selectedDevice} currentUser={currentUser} />
                   )}
 
                   <EnergyMetricsPanel deviceReadings={deviceReadings} />
@@ -526,6 +496,11 @@ export default function App() {
                   <line x1="7" y1="2" x2="7" y2="22" />
                 </svg>
                 <p>Select a device from the sidebar to display real-time sensor metrics and analysis trend lines.</p>
+                {devicesErr && (
+                  <p className="err-text" role="alert">
+                    Could not load devices: {devicesErr}
+                  </p>
+                )}
               </div>
             )}
 
@@ -535,30 +510,40 @@ export default function App() {
                 Showing Page 1 (Last {tempHistory.length + humHistory.length} points)
               </span>
               <div className="footer-pagination">
-                <button className="btn-pagination" disabled>Previous</button>
-                <button className="btn-pagination" disabled>Next</button>
+                <button className="btn-pagination" disabled>
+                  Previous
+                </button>
+                <button className="btn-pagination" disabled>
+                  Next
+                </button>
               </div>
             </footer>
           </>
         ) : (
-          <AdminPanel
-            csvFile={csvFile}
-            setCsvFile={setCsvFile}
-            uploading={uploading}
-            uploadResult={uploadResult}
-            uploadErr={uploadErr}
-            uploadCsv={uploadCsv}
-            devices={devices}
-            regLog={regLog}
-            auditLogs={auditLogs}
-            auditSummary={auditSummary}
-            auditLoading={auditLoading}
-            auditFilterAction={auditFilterAction}
-            setAuditFilterAction={setAuditFilterAction}
-            loadAuditLogs={loadAuditLogs}
-            apiBase={API_BASE}
-            getAuthHeaders={getAuthHeaders}
-          />
+          <Suspense
+            fallback={
+              <p className="empty-text" role="status">
+                Loading administration console…
+              </p>
+            }
+          >
+            <AdminPanel
+              csvFile={csvFile}
+              setCsvFile={setCsvFile}
+              uploading={uploading}
+              uploadResult={uploadResult}
+              uploadErr={uploadErr}
+              uploadCsv={uploadCsv}
+              devices={devices}
+              regLog={regLog}
+              auditLogs={auditLogs}
+              auditSummary={auditSummary}
+              auditLoading={auditLoading}
+              auditFilterAction={auditFilterAction}
+              setAuditFilterAction={setAuditFilterAction}
+              loadAuditLogs={loadAuditLogs}
+            />
+          </Suspense>
         )}
       </main>
 

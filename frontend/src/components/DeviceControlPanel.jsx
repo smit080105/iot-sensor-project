@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { apiJson } from "../api";
 
-export default function DeviceControlPanel({ device, currentUser, apiBase, getAuthHeaders }) {
+export default function DeviceControlPanel({ device, currentUser }) {
   const [configText, setConfigText] = useState('{\n  "sampling_interval_seconds": 30\n}');
   const [firmwareVersion, setFirmwareVersion] = useState("");
   const [commands, setCommands] = useState([]);
@@ -11,17 +12,12 @@ export default function DeviceControlPanel({ device, currentUser, apiBase, getAu
   const loadCommands = useCallback(async () => {
     if (!device?.dongle_id) return;
     try {
-      const response = await fetch(
-        `${apiBase}/api/devices/${encodeURIComponent(device.dongle_id)}/commands`,
-        { headers: getAuthHeaders() }
-      );
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not load command history.");
+      const result = await apiJson(`/api/devices/${encodeURIComponent(device.dongle_id)}/commands`);
       setCommands(result);
     } catch (loadError) {
       setError(loadError.message);
     }
-  }, [device, apiBase, getAuthHeaders]);
+  }, [device]);
 
   useEffect(() => {
     loadCommands();
@@ -34,16 +30,10 @@ export default function DeviceControlPanel({ device, currentUser, apiBase, getAu
     setError("");
     setMessage("");
     try {
-      const response = await fetch(
-        `${apiBase}/api/devices/${encodeURIComponent(device.dongle_id)}/${path}`,
-        {
-          method: "POST",
-          headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      );
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not send device command.");
+      const result = await apiJson(`/api/devices/${encodeURIComponent(device.dongle_id)}/${path}`, {
+        method: "POST",
+        body,
+      });
       setMessage(`${successMessage} Command ID: ${result.command_id}`);
       await loadCommands();
     } catch (sendError) {
@@ -85,10 +75,13 @@ export default function DeviceControlPanel({ device, currentUser, apiBase, getAu
       </form>
 
       {currentUser?.role === "admin" && (
-        <form className="device-command-form" onSubmit={(event) => {
-          event.preventDefault();
-          sendCommand("firmware", { version: firmwareVersion }, "Firmware update command queued.");
-        }}>
+        <form
+          className="device-command-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            sendCommand("firmware", { version: firmwareVersion }, "Firmware update command queued.");
+          }}
+        >
           <label htmlFor="firmware-version">Firmware version (HTTPS manifest configured server-side)</label>
           <input
             id="firmware-version"
@@ -98,25 +91,48 @@ export default function DeviceControlPanel({ device, currentUser, apiBase, getAu
             required
             pattern="[A-Za-z0-9._+-]{1,100}"
           />
-          <button className="btn-refresh-audit" type="submit" disabled={busy}>Queue firmware update</button>
+          <button className="btn-refresh-audit" type="submit" disabled={busy}>
+            Queue firmware update
+          </button>
         </form>
       )}
 
-      {error && <p className="err-text" role="alert">{error}</p>}
-      {message && <p className="ok-text" role="status">{message}</p>}
+      {error && (
+        <p className="err-text" role="alert">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p className="ok-text" role="status">
+          {message}
+        </p>
+      )}
       <div className="table-container">
         <table>
-          <thead><tr><th>Requested</th><th>Command</th><th>Status</th></tr></thead>
-          <tbody>{commands.map((command) => (
-            <tr key={command.id}>
-              <td>{new Date(command.created_at).toLocaleString()}</td>
-              <td>{command.config.type}</td>
-              <td>{command.status}</td>
+          <thead>
+            <tr>
+              <th>Requested</th>
+              <th>Command</th>
+              <th>Status</th>
             </tr>
-          ))}
-          {commands.length === 0 && <tr><td colSpan={3} className="empty-text">No remote commands sent.</td></tr>}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {commands.map((command) => (
+              <tr key={command.id}>
+                <td>{new Date(command.created_at).toLocaleString()}</td>
+                <td>{command.config.type}</td>
+                <td>{command.status}</td>
+              </tr>
+            ))}
+            {commands.length === 0 && (
+              <tr>
+                <td colSpan={3} className="empty-text">
+                  No remote commands sent.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
     </section>
   );

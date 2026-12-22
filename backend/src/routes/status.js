@@ -1,5 +1,6 @@
 const express = require("express");
 const pool = require("../db");
+const logger = require("../logger");
 
 const router = express.Router();
 
@@ -13,7 +14,7 @@ router.get("/", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[status] Failed to query device_status:", err.message);
+    logger.error("[status] Failed to query device_status:", err.message);
     res.status(500).json({ error: "Could not read device status" });
   }
 });
@@ -56,7 +57,7 @@ router.get("/:dongleId/history", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[status] Failed to query device status history:", err.message);
+    logger.error("[status] Failed to query device status history:", err.message);
     res.status(500).json({ error: "Could not read device status history" });
   }
 });
@@ -75,7 +76,7 @@ router.get("/:dongleId", async (req, res) => {
     }
     res.json(result.rows[0]);
   } catch (err) {
-    console.error("[status] Failed to query device_status:", err.message);
+    logger.error("[status] Failed to query device_status:", err.message);
     res.status(500).json({ error: "Could not read device status" });
   }
 });

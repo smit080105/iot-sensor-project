@@ -1,5 +1,6 @@
 const express = require("express");
 const pool = require("../db");
+const logger = require("../logger");
 
 const router = express.Router();
 
@@ -16,7 +17,9 @@ router.get("/history", async (req, res) => {
   }
 
   try {
-    const range = ["Last 24 hrs", "Last 7 days", "Last 30 days"].includes(req.query.range) ? req.query.range : "Custom range";
+    const range = ["Last 24 hrs", "Last 7 days", "Last 30 days"].includes(req.query.range)
+      ? req.query.range
+      : "Custom range";
     const result = await pool.query(
       `WITH filtered AS (
          SELECT mac_address, sensor_id, sensor_type, value, unit, received_at,
@@ -57,7 +60,7 @@ router.get("/history", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[sensors] Failed to query sensor history:", err.message);
+    logger.error("[sensors] Failed to query sensor history:", err.message);
     res.status(500).json({ error: "Could not read sensor history" });
   }
 });
@@ -75,7 +78,7 @@ router.get("/", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[sensors] Failed to query sensor_readings:", err.message);
+    logger.error("[sensors] Failed to query sensor_readings:", err.message);
     res.status(500).json({ error: "Could not read sensor data" });
   }
 });
@@ -96,7 +99,7 @@ router.get("/latest", async (req, res) => {
     );
     res.json(result.rows);
   } catch (err) {
-    console.error("[sensors] Failed to query latest readings:", err.message);
+    logger.error("[sensors] Failed to query latest readings:", err.message);
     res.status(500).json({ error: "Could not read sensor data" });
   }
 });

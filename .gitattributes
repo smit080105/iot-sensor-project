@@ -1,0 +1,10 @@
+# Normalise line endings in the repository; check out LF everywhere except
+# Windows scripts. Prevents CRLF churn between Windows and Linux/CI.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+
+# Binary / generated
+*.png binary
+*.jpg binary
+*.ico binary
+package-lock.json linguist-generated=true -diff

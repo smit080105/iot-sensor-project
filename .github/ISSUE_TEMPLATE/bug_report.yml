@@ -1,0 +1,47 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security vulnerabilities must **not** be reported here. See SECURITY.md.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Upload devices.csv with …
+        2. Publish telemetry on device_remo/DNG001/telemetry …
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options: [Dashboard (frontend), API (backend), MQTT ingestion, Docker / deployment, Other]
+    validations:
+      required: true
+  - type: input
+    id: request-id
+    attributes:
+      label: Request ID
+      description: The X-Request-Id response header or `request_id` from the error, if any.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Backend log lines (remove secrets, tokens and MAC addresses you consider private).
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit

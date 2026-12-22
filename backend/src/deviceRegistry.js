@@ -16,10 +16,7 @@ async function getDeviceByMac(mac) {
 // Used by telemetry ingestion: the topic only carries dongle_id, so we
 // need to find which MAC (and therefore which device) it belongs to.
 async function getMacByDongleId(dongleId) {
-  const result = await pool.query(
-    "SELECT mac_address FROM devices WHERE dongle_id = $1",
-    [dongleId]
-  );
+  const result = await pool.query("SELECT mac_address FROM devices WHERE dongle_id = $1", [dongleId]);
   return result.rows[0]?.mac_address || null;
 }
 
