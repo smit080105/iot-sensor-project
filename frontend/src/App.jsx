@@ -11,6 +11,8 @@ import DeviceActivityTimeline from "./components/DeviceActivityTimeline";
 import LiveFeedPanel from "./components/LiveFeedPanel";
 import AlertsDrawer from "./components/AlertsDrawer";
 import DeviceControlPanel from "./components/DeviceControlPanel";
+import ErrorBoundary from "./components/ErrorBoundary";
+import ChangePasswordDialog from "./components/ChangePasswordDialog";
 import { useIoTWebSocket } from "./hooks/useIoTWebSocket";
 import { useInterval } from "./hooks/useInterval";
 import { useSession } from "./hooks/useSession";
@@ -20,6 +22,8 @@ import { rangeDates } from "./utils/dateRange";
 // The admin console is only used by administrators, so it is code-split
 // out of the main bundle and loaded on first visit.
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
+
+const REFRESH_STORAGE_KEY = "aerometry.refreshInterval";
 
 export default function App() {
   // Authentication & session state (httpOnly cookie; nothing in localStorage)
@@ -32,6 +36,17 @@ export default function App() {
   const [selectedDevice, setSelectedDevice] = useState(null);
   const [devicesExpanded, setDevicesExpanded] = useState(true);
   const [viewMode, setViewMode] = useState("dashboard"); // 'dashboard' | 'admin'
+  const [isPasswordDialogOpen, setIsPasswordDialogOpen] = useState(false);
+
+  // Auto-refresh interval (ms, or null = off). A UI preference, not sensitive,
+  // so it is remembered in localStorage.
+  const [refreshInterval, setRefreshInterval] = useState(() => {
+    const saved = localStorage.getItem(REFRESH_STORAGE_KEY);
+    if (saved === "off") return null;
+    const ms = Number(saved);
+    return Number.isFinite(ms) && ms >= 5000 ? ms : 10000;
+  });
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
   // Date filters
   const [initialRange] = useState(() => rangeDates("Last 24 hrs"));
@@ -87,6 +102,8 @@ export default function App() {
     alertSummary,
     setAlertSummary,
   } = useIoTWebSocket({ enabled: isAuthenticated });
+
+  const closePasswordDialog = useCallback(() => setIsPasswordDialogOpen(false), []);
 
   const handleLogout = useCallback(() => {
     setViewMode("dashboard");
@@ -172,6 +189,7 @@ export default function App() {
         if (summaryData && typeof summaryData.active_total === "number") setAlertSummary(summaryData);
 
         setConnErr(null);
+        setLastSyncedAt(new Date());
       })
       .catch((e) => setConnErr(e.message));
   }, [
@@ -294,7 +312,17 @@ export default function App() {
     if (selectedDevice) loadDeviceActivity();
   }, [selectedDevice, loadDeviceActivity]);
 
-  useInterval(pollSensors, 10000);
+  useEffect(() => {
+    localStorage.setItem(REFRESH_STORAGE_KEY, refreshInterval === null ? "off" : String(refreshInterval));
+  }, [refreshInterval]);
+
+  // Periodic re-sync (live readings arrive over the WebSocket regardless).
+  useInterval(pollSensors, refreshInterval);
+
+  // With auto-refresh off, still load once on sign-in and when the alert filter changes.
+  useEffect(() => {
+    if (refreshInterval === null) pollSensors();
+  }, [refreshInterval, pollSensors]);
 
   async function uploadCsv(e) {
     if (e) e.preventDefault();
@@ -403,6 +431,7 @@ export default function App() {
         setDevicesExpanded={setDevicesExpanded}
         currentUser={currentUser}
         handleLogout={handleLogout}
+        onChangePassword={() => setIsPasswordDialogOpen(true)}
       />
 
       {/* Main Content Area */}
@@ -443,50 +472,57 @@ export default function App() {
               selectedDevice={selectedDevice}
               onExportReport={exportTelemetryReport}
               exportError={exportError}
-              onSetInterval={() => {}}
+              refreshInterval={refreshInterval}
+              setRefreshInterval={setRefreshInterval}
             />
 
             {selectedDevice ? (
               <div className="dashboard-grid-layout">
                 {/* Left Column: Device Info, Metrics, Heartbeat & Feed */}
                 <div className="column-left">
-                  <DeviceInfoPanel
-                    selectedDevice={selectedDevice}
-                    selectedDeviceLastActive={selectedDeviceLastActive}
-                  />
+                  <ErrorBoundary name="Device panels" resetKey={selectedDevice.dongle_id}>
+                    <DeviceInfoPanel
+                      selectedDevice={selectedDevice}
+                      selectedDeviceLastActive={selectedDeviceLastActive}
+                    />
 
-                  {currentUser?.role !== "viewer" && (
-                    <DeviceControlPanel device={selectedDevice} currentUser={currentUser} />
-                  )}
+                    {currentUser?.role !== "viewer" && (
+                      <DeviceControlPanel device={selectedDevice} currentUser={currentUser} />
+                    )}
 
-                  <EnergyMetricsPanel deviceReadings={deviceReadings} />
+                    <EnergyMetricsPanel deviceReadings={deviceReadings} />
 
-                  <DeviceHeartbeatPanel selectedDeviceStatus={selectedDeviceStatus} />
+                    <DeviceHeartbeatPanel selectedDeviceStatus={selectedDeviceStatus} />
 
-                  <LiveFeedPanel selectedDeviceFeed={selectedDeviceFeed} />
+                    <LiveFeedPanel selectedDeviceFeed={selectedDeviceFeed} />
+                  </ErrorBoundary>
                 </div>
 
                 {/* Right Column: Trend Graph */}
                 <div className="column-right">
-                  <div className="dashboard-card chart-card">
-                    <TelemetryChart
+                  <ErrorBoundary name="Sensor trend chart" resetKey={selectedDevice.dongle_id}>
+                    <div className="dashboard-card chart-card">
+                      <TelemetryChart
+                        temperature={selectedTempTrend}
+                        humidity={selectedHumTrend}
+                        loading={historyLoading}
+                        error={historyError}
+                      />
+                    </div>
+                  </ErrorBoundary>
+                  <ErrorBoundary name="Activity timeline" resetKey={selectedDevice.dongle_id}>
+                    <DeviceActivityTimeline
                       temperature={selectedTempTrend}
                       humidity={selectedHumTrend}
-                      loading={historyLoading}
-                      error={historyError}
+                      alerts={activityAlerts}
+                      statusEvents={activityStatusEvents}
+                      range={quickRange}
+                      startDate={startDate}
+                      endDate={endDate}
+                      loading={activityLoading}
+                      error={activityError}
                     />
-                  </div>
-                  <DeviceActivityTimeline
-                    temperature={selectedTempTrend}
-                    humidity={selectedHumTrend}
-                    alerts={activityAlerts}
-                    statusEvents={activityStatusEvents}
-                    range={quickRange}
-                    startDate={startDate}
-                    endDate={endDate}
-                    loading={activityLoading}
-                    error={activityError}
-                  />
+                  </ErrorBoundary>
                 </div>
               </div>
             ) : (
@@ -506,17 +542,12 @@ export default function App() {
 
             {/* Footer Bar */}
             <footer className="main-footer-nav">
-              <span className="footer-status">
-                Showing Page 1 (Last {tempHistory.length + humHistory.length} points)
+              <span className="footer-status">{tempHistory.length + humHistory.length} live points this session</span>
+              <span className="footer-status" aria-live="off">
+                {lastSyncedAt ? `Last synced ${lastSyncedAt.toLocaleTimeString()}` : "Not synced yet"}
+                {" · "}
+                {refreshInterval === null ? "auto-refresh off" : `auto-refresh every ${refreshInterval / 1000}s`}
               </span>
-              <div className="footer-pagination">
-                <button className="btn-pagination" disabled>
-                  Previous
-                </button>
-                <button className="btn-pagination" disabled>
-                  Next
-                </button>
-              </div>
             </footer>
           </>
         ) : (
@@ -527,22 +558,24 @@ export default function App() {
               </p>
             }
           >
-            <AdminPanel
-              csvFile={csvFile}
-              setCsvFile={setCsvFile}
-              uploading={uploading}
-              uploadResult={uploadResult}
-              uploadErr={uploadErr}
-              uploadCsv={uploadCsv}
-              devices={devices}
-              regLog={regLog}
-              auditLogs={auditLogs}
-              auditSummary={auditSummary}
-              auditLoading={auditLoading}
-              auditFilterAction={auditFilterAction}
-              setAuditFilterAction={setAuditFilterAction}
-              loadAuditLogs={loadAuditLogs}
-            />
+            <ErrorBoundary name="Administration console">
+              <AdminPanel
+                csvFile={csvFile}
+                setCsvFile={setCsvFile}
+                uploading={uploading}
+                uploadResult={uploadResult}
+                uploadErr={uploadErr}
+                uploadCsv={uploadCsv}
+                devices={devices}
+                regLog={regLog}
+                auditLogs={auditLogs}
+                auditSummary={auditSummary}
+                auditLoading={auditLoading}
+                auditFilterAction={auditFilterAction}
+                setAuditFilterAction={setAuditFilterAction}
+                loadAuditLogs={loadAuditLogs}
+              />
+            </ErrorBoundary>
           </Suspense>
         )}
       </main>
@@ -557,6 +590,16 @@ export default function App() {
         alerts={alerts}
         acknowledgeAlert={acknowledgeAlert}
         resolveAlert={resolveAlert}
+      />
+
+      <ChangePasswordDialog
+        open={isPasswordDialogOpen}
+        onClose={closePasswordDialog}
+        onPasswordChanged={() => {
+          setIsPasswordDialogOpen(false);
+          // The server revoked every session, this one included.
+          handleLogout();
+        }}
       />
     </div>
   );

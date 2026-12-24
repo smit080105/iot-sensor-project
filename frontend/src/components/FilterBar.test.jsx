@@ -12,7 +12,8 @@ function renderBar(overrides = {}) {
     endDate: "2026-12-07",
     setEndDate: vi.fn(),
     onLoadData: vi.fn(),
-    onSetInterval: vi.fn(),
+    refreshInterval: 10000,
+    setRefreshInterval: vi.fn(),
     onExportReport: vi.fn(),
     exportError: null,
     selectedDevice: { dongle_id: "DNG001" },
@@ -51,5 +52,20 @@ describe("<FilterBar />", () => {
   it("announces export errors", () => {
     renderBar({ exportError: "Report export failed (500)." });
     expect(screen.getByRole("alert")).toHaveTextContent("Report export failed (500).");
+  });
+
+  it("lets the user change or turn off auto-refresh", async () => {
+    const props = renderBar();
+    const select = screen.getByLabelText(/auto refresh/i);
+    expect(select).toHaveValue("10000");
+    await userEvent.selectOptions(select, "Every 1 min");
+    expect(props.setRefreshInterval).toHaveBeenLastCalledWith(60000);
+    await userEvent.selectOptions(select, "Off");
+    expect(props.setRefreshInterval).toHaveBeenLastCalledWith(null);
+  });
+
+  it("shows Off when auto-refresh is disabled", () => {
+    renderBar({ refreshInterval: null });
+    expect(screen.getByLabelText(/auto refresh/i)).toHaveValue("off");
   });
 });

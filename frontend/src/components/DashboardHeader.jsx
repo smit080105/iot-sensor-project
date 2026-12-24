@@ -10,12 +10,28 @@ export default function DashboardHeader({
   return (
     <header className="main-header">
       <div className="header-title-row">
-        <button className="back-btn" onClick={() => setSelectedDevice(null)} title="Back to Overview">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <line x1="19" y1="12" x2="5" y2="12" />
-            <polyline points="12 19 5 12 12 5" />
-          </svg>
-        </button>
+        {selectedDevice && (
+          <button
+            type="button"
+            className="back-btn"
+            onClick={() => setSelectedDevice(null)}
+            title="Back to Overview"
+            aria-label="Back to overview"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              aria-hidden="true"
+            >
+              <line x1="19" y1="12" x2="5" y2="12" />
+              <polyline points="12 19 5 12 12 5" />
+            </svg>
+          </button>
+        )}
         <h1 className="header-title">
           {selectedDevice ? (selectedDevice.dongle_id || selectedDevice.product_type).toUpperCase() : "DASHBOARD"}
         </h1>
@@ -27,22 +43,46 @@ export default function DashboardHeader({
           className={`btn-alert-bell ${
             alertSummary.critical > 0 ? "critical-alarm" : alertSummary.active_total > 0 ? "warning-alarm" : ""
           }`}
+          type="button"
           onClick={() => setIsAlertDrawerOpen(true)}
           title="Open Incident & Alert Center"
+          aria-label={
+            alertSummary.active_total > 0
+              ? `Open alert center: ${alertSummary.active_total} active alert${alertSummary.active_total === 1 ? "" : "s"}` +
+                (alertSummary.critical > 0 ? `, ${alertSummary.critical} critical` : "")
+              : "Open alert center: no active alerts"
+          }
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
             <path d="M13.73 21a2 2 0 0 1-3.46 0" />
           </svg>
           {alertSummary.active_total > 0 && (
-            <span className={`alert-badge-count ${alertSummary.critical > 0 ? "critical" : "warning"}`}>
+            <span
+              className={`alert-badge-count ${alertSummary.critical > 0 ? "critical" : "warning"}`}
+              aria-hidden="true"
+            >
               {alertSummary.active_total}
             </span>
           )}
         </button>
 
-        <div className={`status-badge-indicator ${linkDown ? "offline" : "online"}`}>
+        <div
+          className={`status-badge-indicator ${linkDown ? "offline" : "online"}`}
+          role="status"
+          aria-live="polite"
+          title={linkDown ? "Live connection lost; reconnecting automatically" : "Receiving live updates"}
+        >
           <svg
+            aria-hidden="true"
             width="14"
             height="14"
             viewBox="0 0 24 24"

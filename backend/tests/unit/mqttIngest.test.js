@@ -19,7 +19,7 @@ jest.mock("../../src/alertEngine", () => ({
 }));
 jest.mock("../../src/statusHistory", () => ({ recordDeviceStatusEvent: jest.fn() }));
 
-const { processMessage, extractReadings } = require("../../src/mqtt");
+const { processMessage, extractReadings, buildReadingsInsert } = require("../../src/mqtt");
 const { register } = require("../../src/observability");
 
 const MAC = "8C:BF:EA:1B:96:18";
@@ -76,6 +76,31 @@ describe("extractReadings", () => {
   });
 });
 
+describe("buildReadingsInsert", () => {
+  it("numbers placeholders sequentially and never interpolates values into SQL", () => {
+    const { text, values } = buildReadingsInsert(MAC, "DNG001", [
+      { type: "voltage", value: 230.5, unit: "V" },
+      { type: "current", value: 4.1, unit: "A" },
+      { type: "power", value: 945, unit: "W" },
+    ]);
+    expect(text).toContain("($11, $12, $13, $14, $15)");
+    expect(text).not.toContain("230.5");
+    expect(values).toHaveLength(15);
+  });
+});
+
+it("nacks telemetry when the database write fails, so the device can resend", async () => {
+  mockQuery.mockRejectedValueOnce(new Error("connection reset"));
+  const client = fakeClient();
+  await processMessage(
+    client,
+    "device_remo/DNG001/telemetry",
+    Buffer.from(JSON.stringify({ mid: "m-db", data: { Temperature: 20 } }))
+  );
+  expect(lastAck(client)).toEqual({ mid: "m-db", ok: false, reason: "internal storage error" });
+  expect(mockBroadcast).not.toHaveBeenCalled();
+});
+
 describe("processMessage", () => {
   it("stores valid telemetry, acks ok and broadcasts to dashboards", async () => {
     const client = fakeClient();
@@ -87,7 +112,11 @@ describe("processMessage", () => {
       Buffer.from(JSON.stringify({ mid: "m-1", data: { Temperature: 22.1, Humidity: 40 } }))
     );
 
-    expect(mockQuery).toHaveBeenCalledTimes(2);
+    // Both readings are written in one atomic multi-row INSERT.
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toMatch(/VALUES \(\$1, \$2, \$3, \$4, \$5\), \(\$6, \$7, \$8, \$9, \$10\)/);
+    expect(params).toEqual([MAC, "DNG001", "temperature", 22.1, "C", MAC, "DNG001", "humidity", 40, "%"]);
     expect(lastAck(client)).toEqual({ mid: "m-1", ok: true });
     expect(mockBroadcast).toHaveBeenCalledWith(expect.objectContaining({ type: "raw-feed" }));
     expect(await counterValue("telemetry", "processed")).toBe(before + 1);

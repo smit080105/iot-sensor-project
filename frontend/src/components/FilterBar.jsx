@@ -1,4 +1,5 @@
 import React from "react";
+import { REFRESH_OPTIONS } from "../utils/refresh";
 
 export default function FilterBar({
   quickRange,
@@ -8,7 +9,8 @@ export default function FilterBar({
   endDate,
   setEndDate,
   onLoadData,
-  onSetInterval,
+  refreshInterval = 10000,
+  setRefreshInterval,
   onExportReport,
   exportError,
   selectedDevice,
@@ -92,13 +94,28 @@ export default function FilterBar({
         </div>
       </div>
 
-      <button className="btn-load-data" onClick={onLoadData}>
+      <div className="filter-group">
+        <label className="filter-label" htmlFor="filter-refresh">
+          Auto Refresh
+        </label>
+        <select
+          id="filter-refresh"
+          className="filter-select"
+          value={refreshInterval === null ? "off" : String(refreshInterval)}
+          onChange={(e) => setRefreshInterval(e.target.value === "off" ? null : Number(e.target.value))}
+        >
+          {REFRESH_OPTIONS.map(([value, label]) => (
+            <option key={label} value={value === null ? "off" : String(value)}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <button type="button" className="btn-load-data" onClick={onLoadData}>
         Load Data
       </button>
-      <button className="btn-set-interval" onClick={onSetInterval}>
-        Set Interval
-      </button>
-      <button className="btn-load-data" onClick={onExportReport} disabled={!selectedDevice}>
+      <button type="button" className="btn-load-data" onClick={onExportReport} disabled={!selectedDevice}>
         Export CSV
       </button>
       {exportError && (

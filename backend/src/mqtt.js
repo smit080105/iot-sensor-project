@@ -143,6 +143,22 @@ function extractReadings(dataObj) {
   return readings;
 }
 
+/** Parameterised multi-row INSERT for one telemetry message's readings. */
+function buildReadingsInsert(mac, dongleId, readings) {
+  const values = [];
+  const tuples = readings.map((r) => {
+    values.push(mac, dongleId, r.type, r.value, r.unit);
+    const base = values.length - 5;
+    return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5})`;
+  });
+  return {
+    text:
+      `INSERT INTO sensor_readings (mac_address, sensor_id, sensor_type, value, unit) VALUES ${tuples.join(", ")} ` +
+      "RETURNING id, mac_address, sensor_id, sensor_type, value, unit, received_at",
+    values,
+  };
+}
+
 // Recent registration attempts are exposed through the dashboard. Registration secrets and raw payloads are redacted.
 const MAX_LOG = 30;
 const recentRegAttempts = [];
@@ -493,17 +509,12 @@ async function handleTelemetry(client, topicDongleId, payload) {
   }
 
   try {
-    const storedRows = [];
-    for (const r of readings) {
-      const result = await pool.query(
-        `INSERT INTO sensor_readings (mac_address, sensor_id, sensor_type, value, unit)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, mac_address, sensor_id, sensor_type, value, unit, received_at`,
-        [mac, topicDongleId, r.type, r.value, r.unit]
-      );
-      storedRows.push(result.rows[0]);
-      metrics.sensorReadingsStored.inc({ sensor_type: r.type });
-    }
+    // One multi-row INSERT: a single round-trip, and atomic, so a message is
+    // either stored completely or not at all (a failed message is nacked and
+    // can be resent without leaving duplicate partial rows behind).
+    const { text, values } = buildReadingsInsert(mac, topicDongleId, readings);
+    const { rows: storedRows } = await pool.query(text, values);
+    for (const r of readings) metrics.sensorReadingsStored.inc({ sensor_type: r.type });
 
     logger.info(
       `[mqtt] Stored telemetry from ${mac} (dongle ${topicDongleId}): ` +
@@ -638,6 +649,7 @@ module.exports = startMqttSubscriber;
 module.exports.stopMqttSubscriber = stopMqttSubscriber;
 module.exports.processMessage = processMessage;
 module.exports.extractReadings = extractReadings;
+module.exports.buildReadingsInsert = buildReadingsInsert;
 module.exports.getRecentRegAttempts = getRecentRegAttempts;
 module.exports.publishDeviceCommand = (dongleId, command) =>
   new Promise((resolve, reject) => {

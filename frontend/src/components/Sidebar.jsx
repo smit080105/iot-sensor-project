@@ -10,6 +10,7 @@ export default function Sidebar({
   setDevicesExpanded,
   currentUser,
   handleLogout,
+  onChangePassword,
 }) {
   return (
     <aside className="sidebar">
@@ -138,6 +139,11 @@ export default function Sidebar({
             {currentUser?.username || "User"}
           </span>
           <span className={`sidebar-user-badge ${currentUser?.role || "viewer"}`}>{currentUser?.role || "viewer"}</span>
+          {onChangePassword && (
+            <button type="button" className="sidebar-link-btn" onClick={onChangePassword}>
+              Change password
+            </button>
+          )}
         </div>
         <button className="sidebar-btn-logout" onClick={handleLogout} title="Sign Out">
           Sign Out

@@ -396,23 +396,6 @@ body {
   background-color: #0b1e32;
 }
 
-.btn-set-interval {
-  background-color: #e2e8f0;
-  color: #334155;
-  border: none;
-  border-radius: 6px;
-  height: 36px;
-  padding: 0 1.25rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.btn-set-interval:hover {
-  background-color: #cbd5e1;
-}
-
 /* Two Column Dashboard Panel */
 .dashboard-grid-layout {
   display: grid;
@@ -1831,4 +1814,80 @@ tr:last-child td {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ==========================================================================
+   SESSION TOOLS, MODALS & ERROR BOUNDARIES
+   ========================================================================== */
+.sidebar-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  margin-top: 0.25rem;
+  color: #94a3b8;
+  font-size: 0.7rem;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.sidebar-link-btn:hover,
+.sidebar-link-btn:focus-visible {
+  color: #f8fafc;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(15, 41, 66, 0.55);
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 1.5rem;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid var(--border-light);
+  box-shadow: 0 25px 50px -12px rgba(15, 41, 66, 0.35);
+}
+
+.modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+.modal-form label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 0.4rem;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.error-boundary {
+  border-left: 4px solid #ef4444;
+}
+
+.error-boundary .btn-load-data {
+  margin-top: 0.75rem;
+}
+
+/* Visible keyboard focus everywhere (mouse clicks are unaffected). */
+:where(button, select, input, textarea, a):focus-visible {
+  outline: 2px solid var(--color-teal);
+  outline-offset: 2px;
 }
